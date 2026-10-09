@@ -299,6 +299,30 @@ pub async fn update_engine(app: tauri::AppHandle) -> Result<EngineUpdateResult, 
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
+    // Fetch official published checksums
+    let sums_res = client
+        .get("https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS")
+        .send()
+        .await;
+
+    let expected_hash = match sums_res {
+        Ok(resp) if resp.status().is_success() => {
+            let sums_text = resp.text().await.unwrap_or_default();
+            sums_text
+                .lines()
+                .find(|l| {
+                    let trimmed = l.trim();
+                    trimmed.ends_with(" yt-dlp.exe")
+                        || trimmed.ends_with(" *yt-dlp.exe")
+                        || trimmed.ends_with("\tyt-dlp.exe")
+                        || trimmed.ends_with("yt-dlp.exe")
+                })
+                .and_then(|l| l.split_whitespace().next())
+                .map(|h| h.trim().to_lowercase())
+        }
+        _ => None,
+    };
+
     let res = client
         .get("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe")
         .send()
@@ -319,6 +343,21 @@ pub async fn update_engine(app: tauri::AppHandle) -> Result<EngineUpdateResult, 
             "Downloaded binary is only {} bytes, expected >5 MB. Download aborted.",
             bytes.len()
         ));
+    }
+
+    // Cryptographic SHA-256 integrity check against official published hash
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let computed_hash = format!("{:x}", hasher.finalize());
+
+    if let Some(ref exp_hash) = expected_hash {
+        if !crate::bridge::constant_time_eq(&computed_hash, exp_hash) {
+            return Err(format!(
+                "SHA-256 integrity check failed! Expected published hash {}, computed {}. Update aborted.",
+                exp_hash, computed_hash
+            ));
+        }
     }
 
     // Write to temporary file first

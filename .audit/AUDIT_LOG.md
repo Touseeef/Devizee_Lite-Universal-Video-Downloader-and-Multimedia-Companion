@@ -108,3 +108,60 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Needs User**: None (no user-visible features removed; `BatchProgress.tsx` preserved for playlist bulk downloads).
 - **Build Status**: `cargo clippy -- -D warnings` passed (0 warnings), `cargo test` passed (0 failures), `npm run build` passed (0 errors).
 - **Regression Checklist**: All 32 features verified and marked `[X]` in `FEATURE_CHECKLIST.md`. Zero regressions (`[!] = 0`).
+
+
+# Devizee Audit Log (Phase 3: Security & Privacy (High))
+
+## Remediations & Hardening Executed (Critical / High)
+
+### 1. Loopback Server & IPC Bridge (`src-tauri/src/bridge.rs`)
+- **Loopback Binding**: Binds exclusively to `127.0.0.1` (never `0.0.0.0`).
+- **Cryptographic Token Auth**: Implemented secure 256-bit random token generation using Windows `SystemFunction036` (RtlGenRandom) persisted per install in `%LOCALAPPDATA%\Devizee\bridge_token`.
+- **Constant-Time Comparison**: Added `constant_time_eq(&str, &str)` to eliminate timing side-channel attacks on authentication tokens.
+- **DNS Rebinding Defense**: Enforced strict `Host` header validation (`127.0.0.1` or `localhost`, case-insensitive).
+- **Origin & CORS Lockdown**: Restricts accepted browser origins strictly to `chrome-extension://` and `moz-extension://`. Rejects `null`, `http://`, and `https://` web origins with 403 Forbidden. CORS response header echoes only validated extension origins (never wildcard `*`).
+- **Payload & Queue Bounds**: Enforced 64 KB maximum request body limit (`MAX_REQUEST_BODY_BYTES`) with strongly typed Serde parsing. Sane download queue bounds enforced.
+- **Port Conflict Handling**: Gracefully logs unavailability without panicking or crashing.
+- **Path Verification on File Triggers**: `/open-file` and `/open-folder` verify target file paths against the SQLite `downloads` database before execution, preventing arbitrary local file opening.
+- **SSRF & Loopback Defense**: Added `is_safe_web_url(&str)` rejecting local IP ranges (`127.0.0.1`, `localhost`, `10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`, `169.254.169.254`).
+
+### 2. Input Handling & Process Execution (`lib.rs`, `download.rs`, `metadata.rs`)
+- **Scheme Enforcement**: Enforced strictly `http://` and `https://` across all download entry points. Rejects `file://`, `javascript:`, `data:`, and local network targets.
+- **Deep Link & CLI Validation**: `devizee://`, `streamgrab://`, and `--url` CLI handlers validate URLs via `is_safe_web_url` with a 2048-character length limit.
+- **Option Injection Defense**: Added positional `--` argument delimiter before all positional URLs and query arguments across `yt-dlp` and `ffmpeg` invocations (`download.rs`, `metadata.rs`).
+- **Filename & Path Traversal Sanitization**: Sanitizes filename templates against path separators (`/`, `\`), traversal (`..`), null bytes, control characters, and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`). Verifies canonical output paths remain within `canonical_download_dir`.
+- **Batch Importer Resource Capping**: Added 1 MB file size cap, 500 URL limit, 200,000 character buffer cap, and memoized parsing in `BatchUrlModal.tsx`.
+
+### 3. Untrusted Content & Extension XSS Defense
+- **React Frontend**: Verified 0 instances of `dangerouslySetInnerHTML` across `src/`.
+- **Companion Extension XSS**: Replaced all `innerHTML` string interpolations in `popup.js` and `content.js` with DOM element creation and `textContent`.
+- **Shadow DOM Isolation**: Attached extension UI widgets (Grabber Pill, Sniffer Banner, Inspector Box, Batch Drawer, Toast) to an open Shadow Root (`ensureShadowRoot()`), isolating them from host-page styles and malicious script tampering.
+
+### 4. Tauri Configuration Hardening (`tauri.conf.json`)
+- **Strict CSP**: Added explicit `script-src 'self'` to CSP.
+- **Scope Restriction**: Removed broad `**` wildcard from `assetProtocol.scope`; narrowed strictly to `$DOWNLOAD/**`, `$VIDEO/**`, `$AUDIO/**`, `$PICTURE/**`, `$APPDATA/**`, `$LOCALDATA/**`.
+
+### 5. Engine Updater & Binary Inventory (`engine.rs`)
+- **Cryptographic Verification**: Added SHA-256 checksum verification downloading `SHA2-256SUMS` from GitHub releases and validating against downloaded `yt-dlp.exe` before atomic replacement.
+- **Bundled Binaries Recorded**:
+  - `yt-dlp`: version `2026.08.19` (The Unlicense, public domain).
+  - `ffmpeg`: version `2026-09-17-git-7070fe638e-essentials_build-www.gyan.dev` (GNU GPL v3.0).
+
+### 6. Secrets, Supply Chain & Privacy Facts
+- **Vulnerabilities**: Resolved 1 High vulnerability (`source-map-js`) via `npm audit fix` (now 0 vulnerabilities).
+- **Secret Scanning**: Scanned git history for private keys; 0 leaks identified. Committed lockfiles tracked.
+- **Privacy Facts Documented**: Generated `.audit/PRIVACY_FACTS.md` detailing outbound requests N01–N09, third-party media embeds, and local data retention.
+- **Sanitized Logging**: Strip URL query strings (`sanitize_url_for_logging`) and mask `%USERPROFILE%` in stderr logs.
+
+---
+
+## Ask-User Proposals (Privacy Settings)
+- **Automatic Announcement Toggle**: Allow users to toggle off the 4-hour background fetch to `raw.githubusercontent.com`.
+- **Offline-Only Thumbnails**: Allow users to disable remote thumbnail loading (`i.ytimg.com`) and embed previews (`youtube-nocookie.com`), replacing them with local generic media placeholders.
+
+---
+
+## Phase 3 Handoff
+- **Fixed (Critical/High)**: Loopback DNS rebinding/CORS/token auth, option injection (`--`), Windows reserved filename sanitization, updater SHA-256 checksum verification, extension innerHTML -> textContent, Shadow DOM widget isolation, Tauri CSP & asset scopes narrowed.
+- **Items Open**: 0 blocking issues. All dependencies and builds clean.
+- **MANUAL-REQUIRED**: Verify loopback attack rejection from a real web page origin (`http://evil.com` -> 403 Forbidden); verify extension pill drag-and-drop on complex shadow-DOM host pages.

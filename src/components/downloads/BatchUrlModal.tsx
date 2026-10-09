@@ -1,6 +1,10 @@
-import { useState, useRef } from "react";
-import { Download, FileText, Layers, X, Clipboard } from "lucide-react";
+import { useState, useRef, useMemo } from "react";
+import { Download, FileText, Layers, X, Clipboard, AlertCircle } from "lucide-react";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
+
+const MAX_FILE_SIZE_BYTES = 1024 * 1024; // 1 MB limit to prevent UI thread lock
+const MAX_URLS_IMPORT = 500;
+const MAX_RAW_TEXT_CHARS = 200_000;
 
 export function BatchUrlModal({
     isOpen,
@@ -12,40 +16,66 @@ export function BatchUrlModal({
     onImportUrls: (urls: string[]) => void;
 }) {
     const [rawText, setRawText] = useState("");
+    const [errorMessage, setErrorMessage] = useState("");
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+    const parsedUrls = useMemo(() => {
+        if (!rawText.trim()) return [];
+        const lines = rawText.split("\n");
+        const urls: string[] = [];
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (trimmed.length >= 10 && trimmed.length <= 2048 && /^https?:\/\//i.test(trimmed)) {
+                urls.push(trimmed);
+                if (urls.length >= MAX_URLS_IMPORT) break;
+            }
+        }
+        return urls;
+    }, [rawText]);
 
     if (!isOpen) return null;
 
-    const parsedUrls = rawText
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => /^https?:\/\//i.test(l));
-
     const handlePasteClipboard = async () => {
+        setErrorMessage("");
         try {
             const text = await readText();
             if (text && text.trim()) {
-                setRawText((prev) => (prev ? prev + "\n" + text.trim() : text.trim()));
+                const combined = rawText ? rawText + "\n" + text.trim() : text.trim();
+                setRawText(combined.slice(0, MAX_RAW_TEXT_CHARS));
                 return;
             }
         } catch {}
         try {
             const text = await navigator.clipboard.readText();
             if (text && text.trim()) {
-                setRawText((prev) => (prev ? prev + "\n" + text.trim() : text.trim()));
+                const combined = rawText ? rawText + "\n" + text.trim() : text.trim();
+                setRawText(combined.slice(0, MAX_RAW_TEXT_CHARS));
             }
         } catch {}
     };
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        setErrorMessage("");
         const file = e.target.files?.[0];
         if (!file) return;
+
+        if (file.size > MAX_FILE_SIZE_BYTES) {
+            setErrorMessage("File exceeds 1 MB limit. Please select a smaller text file.");
+            if (fileInputRef.current) fileInputRef.current.value = "";
+            return;
+        }
+
         const reader = new FileReader();
         reader.onload = (evt) => {
             const content = evt.target?.result as string;
             if (content) {
-                setRawText((prev) => (prev ? prev + "\n" + content.trim() : content.trim()));
+                const combined = rawText ? rawText + "\n" + content.trim() : content.trim();
+                setRawText(combined.slice(0, MAX_RAW_TEXT_CHARS));
             }
+            if (fileInputRef.current) fileInputRef.current.value = "";
+        };
+        reader.onerror = () => {
+            setErrorMessage("Failed to read text file. Please check file permissions.");
             if (fileInputRef.current) fileInputRef.current.value = "";
         };
         reader.readAsText(file);
@@ -55,6 +85,7 @@ export function BatchUrlModal({
         if (parsedUrls.length === 0) return;
         onImportUrls(parsedUrls);
         setRawText("");
+        setErrorMessage("");
         onClose();
     };
 
@@ -118,6 +149,12 @@ export function BatchUrlModal({
 
                 {/* Multi-line Input Area */}
                 <div className="space-y-1.5">
+                    {errorMessage && (
+                        <div className="flex items-center gap-2 p-2.5 rounded-lg bg-status-danger/10 border border-status-danger/20 text-status-danger text-caption">
+                            <AlertCircle size={14} className="shrink-0" />
+                            <span>{errorMessage}</span>
+                        </div>
+                    )}
                     <div className="flex items-center justify-between text-caption font-semibold">
                         <label className="text-primary">Links List (1 URL per line)</label>
                         <span className="font-mono text-[11px] text-accent font-bold">

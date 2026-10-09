@@ -895,13 +895,17 @@ pub fn run() {
             while let Some(arg) = iter.next() {
                 if arg == "--url" {
                     if let Some(target) = iter.next() {
-                        let _ = app.emit("open-url", target.to_string());
+                        if bridge::is_safe_web_url(target) {
+                            let _ = app.emit("open-url", target.to_string());
+                        } else {
+                            eprintln!("[Devizee] Rejected unsafe CLI --url parameter");
+                        }
                     }
                 } else if arg.starts_with("streamgrab://download?url=") || arg.starts_with("devizee://download?url=") {
                     // F-27: hardened deep-link validation.
                     // - Reject any URL containing a null byte (truncation trick)
                     // - Reject any URL with control characters
-                    // - Reject anything that isn't http/https after ONE decode pass
+                    // - Reject local network targets (SSRF)
                     // - Cap length to prevent DoS via giant pasted URLs
                     let raw = if arg.starts_with("devizee://download?url=") {
                         arg.trim_start_matches("devizee://download?url=")
@@ -917,26 +921,21 @@ pub fn run() {
                         eprintln!("[Devizee] Deep link rejected: contains null/control chars");
                     } else {
                         // Single percent-decode of the transport layer only.
-                        // The embedded URL is not recursively decoded, so
-                        // double-encoded schemes like %256a... cannot slip
-                        // through as javascript: after decoding.
                         let decoded = raw
                             .replace("%3A", ":")
                             .replace("%3a", ":")
                             .replace("%2F", "/")
                             .replace("%2f", "/");
 
-                        if decoded.starts_with("http://") || decoded.starts_with("https://") {
+                        if bridge::is_safe_web_url(&decoded) {
                             let _ = app.emit("open-url", decoded);
                         } else {
-                            eprintln!(
-                                "[Devizee] Deep link rejected: scheme not http/https ({})",
-                                decoded.chars().take(40).collect::<String>()
-                            );
+                            eprintln!("[Devizee] Deep link rejected: unsafe URL target");
                         }
                     }
-                } else if arg.starts_with("http://") || arg.starts_with("https://") {
-                    // Already a validated http/https URL from the single-instance argv
+                } else if (arg.starts_with("http://") || arg.starts_with("https://"))
+                    && bridge::is_safe_web_url(arg)
+                {
                     let _ = app.emit("open-url", arg.to_string());
                 }
             }

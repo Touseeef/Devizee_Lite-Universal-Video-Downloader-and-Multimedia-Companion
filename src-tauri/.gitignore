@@ -11,7 +11,10 @@ out/
 # Rust / Cargo
 /target/
 src-tauri/target/
-Cargo.lock
+
+# Secret Keys & Certificates
+*.pem
+*.key
 
 # Tauri
 /gen/schemas

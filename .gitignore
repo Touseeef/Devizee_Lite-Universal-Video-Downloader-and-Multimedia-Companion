@@ -16,7 +16,6 @@ dist-ssr
 # Rust & Cargo Build Artifacts
 target/
 src-tauri/target/
-Cargo.lock
 
 # Editor & OS files
 .vscode/*

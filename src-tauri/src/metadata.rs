@@ -128,6 +128,10 @@ pub async fn fetch_video_info(
     allow_insecure_ssl: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<VideoInfo, String> {
+    if !crate::bridge::is_safe_web_url(&url) {
+        return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
+    }
+
     if is_known_drm_service(&url) {
         return Err("DRM_PROTECTED: This platform uses hardware-level DRM encryption (Widevine/PlayReady) and cannot be downloaded.".to_string());
     }
@@ -160,6 +164,7 @@ pub async fn fetch_video_info(
     for arg in cookies_args(cookies_from_browser) {
         cmd.arg(arg);
     }
+    cmd.arg("--");
     cmd.arg(&target_url);
 
     #[cfg(target_os = "windows")]
@@ -408,6 +413,9 @@ pub async fn get_video_stream_url(
     cookies_from_browser: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
+    if !crate::bridge::is_safe_web_url(&url) {
+        return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
+    }
     let yt_dlp_path = get_yt_dlp_path(&app)?;
     let mut cmd = Command::new(&yt_dlp_path);
     cmd.args([
@@ -429,6 +437,7 @@ pub async fn get_video_stream_url(
         cmd.arg(arg);
     }
     let target_url = sanitize_media_url_for_metadata(&url);
+    cmd.arg("--");
     cmd.arg(&target_url);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000);
@@ -455,6 +464,9 @@ pub async fn fetch_playlist_info(
     cookies_from_browser: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<PlaylistInfo, String> {
+    if !crate::bridge::is_safe_web_url(&url) {
+        return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
+    }
     let yt_dlp_path = get_yt_dlp_path(&app)?;
 
     let mut cmd = Command::new(&yt_dlp_path);
@@ -479,6 +491,7 @@ pub async fn fetch_playlist_info(
     for arg in cookies_args(cookies_from_browser) {
         cmd.arg(arg);
     }
+    cmd.arg("--");
     cmd.arg(&url);
 
     #[cfg(target_os = "windows")]
@@ -580,6 +593,14 @@ pub async fn search_youtube(
     if clean_query.is_empty() {
         return Ok(Vec::new());
     }
+    if clean_query.len() > 256
+        || clean_query.contains('\0')
+        || clean_query.chars().any(|c| c.is_control() && c != '\t')
+    {
+        return Err(
+            "Search query contains invalid characters or exceeds 256 characters.".to_string(),
+        );
+    }
     let search_term = format!("ytsearch5:{}", clean_query);
 
     let mut cmd = Command::new(&yt_dlp_path);
@@ -594,6 +615,7 @@ pub async fn search_youtube(
     for arg in cookies_args(cookies_from_browser) {
         cmd.arg(arg);
     }
+    cmd.arg("--");
     cmd.arg(&search_term);
 
     #[cfg(target_os = "windows")]

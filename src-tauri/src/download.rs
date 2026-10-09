@@ -104,6 +104,24 @@ fn rotate_log_if_needed(log_file: &std::path::Path) {
     }
 }
 
+fn sanitize_url_for_logging(url: &str) -> String {
+    if let Some(idx) = url.find('?') {
+        format!("{}?[REDACTED_QUERY]", &url[..idx])
+    } else {
+        url.to_string()
+    }
+}
+
+fn sanitize_stderr_for_logging(stderr: &str) -> String {
+    let mut cleaned = stderr.to_string();
+    if let Ok(userprofile) = std::env::var("USERPROFILE") {
+        if !userprofile.is_empty() {
+            cleaned = cleaned.replace(&userprofile, "%USERPROFILE%");
+        }
+    }
+    cleaned
+}
+
 pub(crate) fn log_download_error(
     app: &tauri::AppHandle,
     task_id: &str,
@@ -129,10 +147,12 @@ pub(crate) fn log_download_error(
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs();
+            let safe_url = sanitize_url_for_logging(url);
+            let safe_stderr = sanitize_stderr_for_logging(stderr);
             let _ = writeln!(
                 file,
                 "[{}] Task: {} | URL: {} | Code: {}\nStderr:\n{}\n----------------------------------------",
-                timestamp, task_id, url, error_code, stderr
+                timestamp, task_id, safe_url, error_code, safe_stderr
             );
         }
     }
@@ -371,6 +391,10 @@ pub async fn start_download(
     allow_insecure_ssl: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
+    if !crate::bridge::is_safe_web_url(&url) {
+        return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
+    }
+
     let yt_dlp_path = get_yt_dlp_path(&app)?;
     let ffmpeg_path_opt = get_ffmpeg_path(&app);
 
@@ -395,6 +419,10 @@ pub async fn start_download(
             ));
         }
     }
+
+    let canonical_download_dir = download_dir
+        .canonicalize()
+        .unwrap_or_else(|_| download_dir.clone());
 
     // ─── W3-2: Disk-space pre-flight ───
     // If the caller provided an estimated size, verify at least that much
@@ -427,6 +455,10 @@ pub async fn start_download(
             if !final_tp.exists() {
                 let _ = std::fs::create_dir_all(&final_tp);
             }
+            if !final_tp.starts_with(&download_dir) && !final_tp.starts_with(&canonical_download_dir)
+            {
+                return Err("Temporary directory escapes allowed download scope.".to_string());
+            }
             Some(final_tp)
         }
         _ => None,
@@ -438,21 +470,34 @@ pub async fn start_download(
         .filter(|s| !s.is_empty())
         .unwrap_or("%(title)s [%(id)s].%(ext)s");
 
-    // SEC-7: Block path traversal in the filename template.
-    // A template like "../../Desktop/malicious%(ext)s" would escape the download dir.
-    // yt-dlp expands %(title)s from untrusted video metadata, so also pass
-    // --restrict-filenames to sanitise the expanded value on the yt-dlp side.
-    if template.contains("..") || template.contains('/') || template.contains('\\') {
+    // SEC-7: Block path traversal and reserved device names in the filename template.
+    if template.contains("..")
+        || template.contains('/')
+        || template.contains('\\')
+        || template.contains('\0')
+        || template.chars().any(|c| c.is_control() && c != '\t')
+    {
         return Err(
-            "Filename template must not contain path separators or '..'. \
-             Use yt-dlp format fields like %(title)s and %(ext)s only."
+            "Filename template must not contain path separators, control characters, or '..'."
                 .to_string(),
         );
     }
 
+    let template_stem = template
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_uppercase();
+    const WINDOWS_RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if WINDOWS_RESERVED.contains(&template_stem.as_str()) {
+        return Err("Filename template cannot use reserved Windows device names.".to_string());
+    }
+
     // Edge Case: Windows 260-char MAX_PATH protection.
-    // Dynamically calculate available space based on the full download_dir length.
-    // Windows MAX_PATH is 260. We reserve 40 chars for ID, format ext, and temporary .part/.fXXX suffixes.
     let safe_template = if template.contains("%(title)s") {
         let dir_len = download_dir.to_string_lossy().len();
         let max_title_len = 240usize.saturating_sub(dir_len).clamp(30, 100);
@@ -462,6 +507,10 @@ pub async fn start_download(
     };
 
     let out_template = download_dir.join(&safe_template);
+    if !out_template.starts_with(&download_dir) && !out_template.starts_with(&canonical_download_dir)
+    {
+        return Err("Output template path escapes target download directory.".to_string());
+    }
     let out_template_str = out_template.to_string_lossy().to_string();
 
     let task_id_clone = task_id.clone();
@@ -817,6 +866,7 @@ pub async fn start_download(
             }
         }
 
+        cmd.arg("--");
         cmd.arg(&url_clone);
 
         #[cfg(target_os = "windows")]
