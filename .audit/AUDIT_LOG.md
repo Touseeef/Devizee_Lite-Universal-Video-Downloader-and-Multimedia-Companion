@@ -153,6 +153,11 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Privacy Facts Documented**: Generated `.audit/PRIVACY_FACTS.md` detailing outbound requests N01–N09, third-party media embeds, and local data retention.
 - **Sanitized Logging**: Strip URL query strings (`sanitize_url_for_logging`) and mask `%USERPROFILE%` in stderr logs.
 
+### 7. Extension UI Shadow DOM & Event Delegation Remediation
+- **Shadow DOM Attachment & Body Confinement**: Resolved detached/misparented host issue by ensuring `document.body.appendChild(shadowHost)` is continuously enforced whenever `document.body` is present, with zero-sized non-intrusive container positioning (`overflow: visible !important`).
+- **CSS Injection via `<style>` Tag**: Replaced unlisted `<link>` resource with synchronous inline `<style>` injection (`shadowRoot.appendChild(styleTag)`) with runtime `fetch` synchronization. Registered `content.css` under `web_accessible_resources` in `manifest.json`.
+- **Event Delegation & Composed Path Fixes**: Resolved event interception where capture-phase document listeners blocked banner/pill buttons by inspecting `e.composedPath()`. Attached click handlers directly to shadow elements (`exitBtn`, `clearBtn`, `sendBtn`, `toggleListBtn`, `sniffBtn`, `batchBtn`, `closeBtn`) within `pickerBanner`, `batchBanner`, and `widget`.
+
 ---
 
 ## Ask-User Proposals (Privacy Settings)
@@ -162,6 +167,6 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 ---
 
 ## Phase 3 Handoff
-- **Fixed (Critical/High)**: Loopback DNS rebinding/CORS/token auth, option injection (`--`), Windows reserved filename sanitization, updater SHA-256 checksum verification, extension innerHTML -> textContent, Shadow DOM widget isolation, Tauri CSP & asset scopes narrowed.
+- **Fixed (Critical/High)**: Loopback DNS rebinding/CORS/token auth, option injection (`--`), Windows reserved filename sanitization, updater SHA-256 checksum verification, extension innerHTML -> textContent, Shadow DOM widget isolation & CSS style injection, Tauri CSP & asset scopes narrowed.
 - **Items Open**: 0 blocking issues. All dependencies and builds clean.
 - **MANUAL-REQUIRED**: Verify loopback attack rejection from a real web page origin (`http://evil.com` -> 403 Forbidden); verify extension pill drag-and-drop on complex shadow-DOM host pages.
