@@ -154,9 +154,12 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Sanitized Logging**: Strip URL query strings (`sanitize_url_for_logging`) and mask `%USERPROFILE%` in stderr logs.
 
 ### 7. Extension UI Shadow DOM & Event Delegation Remediation
-- **Shadow DOM Attachment & Body Confinement**: Resolved detached/misparented host issue by ensuring `document.body.appendChild(shadowHost)` is continuously enforced whenever `document.body` is present, with zero-sized non-intrusive container positioning (`overflow: visible !important`).
-- **CSS Injection via `<style>` Tag**: Replaced unlisted `<link>` resource with synchronous inline `<style>` injection (`shadowRoot.appendChild(styleTag)`) with runtime `fetch` synchronization. Registered `content.css` under `web_accessible_resources` in `manifest.json`.
+- **Runtime Lifecycle Restoration**: Resolved fatal parse/runtime exceptions (`ReferenceError: currentSettings is not defined` and duplicate `let isBatchModeActive` SyntaxError) that halted content script execution before `initWidget()` and `chrome.runtime.onMessage.addListener` could register.
+- **Shadow DOM Attachment & Body Confinement**: Resolved detached/misparented host issue by ensuring `document.body.appendChild(shadowHost)` is continuously enforced whenever `document.body` is present, with `all: initial !important; display: block !important; position: static !important; width: 0 !important; height: 0 !important; overflow: visible !important; pointer-events: none !important;`.
+- **CSS Injection via `<style>` Tag**: Synchronous inline `<style>` injection with fallback runtime `fetch(chrome.runtime.getURL("content.css"))` synchronization. Registered `content.css` under `web_accessible_resources` in `manifest.json`.
+- **Inspector Box Viewport Alignment & Scroll Sync**: Converted `#devizee-inspector-box` to `position: fixed !important` using direct `getBoundingClientRect()` coords, eliminating scroll offset misalignment. Added `onInspectorScroll` synchronization during active sniffer and batch collector modes.
 - **Event Delegation & Composed Path Fixes**: Resolved event interception where capture-phase document listeners blocked banner/pill buttons by inspecting `e.composedPath()`. Attached click handlers directly to shadow elements (`exitBtn`, `clearBtn`, `sendBtn`, `toggleListBtn`, `sniffBtn`, `batchBtn`, `closeBtn`) within `pickerBanner`, `batchBanner`, and `widget`.
+- **False-Positive Fullscreen Selector Pruning**: Removed generic `[fullscreen]` and `.is-fullscreen` attribute/class matches from `isFullscreenActive()`, preventing non-fullscreen pages with CSS frameworks from suppressing the pill.
 
 ---
 
