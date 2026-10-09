@@ -574,7 +574,7 @@ pub async fn start_download(
         .map_err(|_| "Download queue was closed".to_string())?;
 
     let download_dir_clone = download_dir.clone();
-    let url_clone = url.clone();
+    let url_clone = crate::metadata::sanitize_media_url_for_metadata(&url);
     let cookies_clone = cookies_from_browser.clone();
     let allow_insecure_ssl_clone = allow_insecure_ssl;
     let video_id_for_cleanup = {
@@ -591,79 +591,81 @@ pub async fn start_download(
         // download. Drop fires automatically when the closure exits,
         // whether by completion, error, or cancellation.
         let _permit = _permit;
-        let download_start_time = std::time::Instant::now();
-        let mut cmd = Command::new(&yt_dlp_path);
-        let progress_template = "DEVIZEE_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|vcodec:%(info.vcodec)s|acodec:%(info.acodec)s|format:%(info.format_id)s|ext:%(info.ext)s";
+        let mut active_cookies = cookies_clone;
 
-        let merger_postproc_args = if ext == "mp4" {
-            // NLE / VIDEO EDITOR COMPATIBILITY (Adobe Premiere Pro, DaVinci Resolve, Final Cut):
-            // Enforce AAC audio encoding (192 kbps) during MP4 merge.
-            // Premiere Pro strictly rejects Opus audio in MP4 ("unsupported compression type").
-            // Transcoding audio takes < 1 second and guarantees 100% universal timeline playback.
-            "Merger:-c:a aac -b:a 192k -movflags +faststart"
-        } else {
-            "Merger:-movflags +faststart"
-        };
+        loop {
+            let download_start_time = std::time::Instant::now();
+            let mut cmd = Command::new(&yt_dlp_path);
+            let progress_template = "DEVIZEE_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|vcodec:%(info.vcodec)s|acodec:%(info.acodec)s|format:%(info.format_id)s|ext:%(info.ext)s";
 
-        cmd.env("PYTHONIOENCODING", "utf-8");
-        cmd.args([
-            "--encoding",
-            "utf-8",
-            "--newline",
-            "--no-colors",
-            "--progress-template",
-            progress_template,
-            "-o",
-            &out_template_str,
-            "--force-overwrites",
-            "--no-playlist",
-            "--no-warnings",
-            "--force-ipv4",
-            "--geo-bypass",
-            "--concurrent-fragments",
-            "4",
-            "--compat-options",
-            "no-youtube-unavailable-videos",
-            "--no-abort-on-error",
-            "--extractor-args",
-            "youtube:skip=translated_subs,comments",
-            // SEC-7 (defense-in-depth): sanitise expanded template values so that
-            // untrusted video titles cannot introduce path separators into filenames.
-            "--restrict-filenames",
-            // PERFORMANCE & NLE COMPATIBILITY: Faststart moov atom + universal AAC audio in MP4
-            "--postprocessor-args",
-            merger_postproc_args,
-            // W3-8: Network resilience for DASH/HLS multi-fragment downloads.
-            // A single dropped fragment on a shaky Wi-Fi connection used to
-            // abort the entire download. These flags retry each fragment up
-            // to 10 times with exponential backoff before giving up.
-            "--retries",
-            "10",
-            "--fragment-retries",
-            "10",
-            "--retry-sleep",
-            "fragment:exp=1:20",
-            "--file-access-retries",
-            "5",
-            "--socket-timeout",
-            "30",
-            "--convert-thumbnails",
-            "jpg",
-        ]);
+            let merger_postproc_args = if ext == "mp4" {
+                // NLE / VIDEO EDITOR COMPATIBILITY (Adobe Premiere Pro, DaVinci Resolve, Final Cut):
+                // Enforce AAC audio encoding (192 kbps) during MP4 merge.
+                // Premiere Pro strictly rejects Opus audio in MP4 ("unsupported compression type").
+                // Transcoding audio takes < 1 second and guarantees 100% universal timeline playback.
+                "Merger:-c:a aac -b:a 192k -movflags +faststart"
+            } else {
+                "Merger:-movflags +faststart"
+            };
 
-        if allow_insecure_ssl_clone == Some(true) {
-            cmd.arg("--no-check-certificates");
-        }
+            cmd.env("PYTHONIOENCODING", "utf-8");
+            cmd.args([
+                "--encoding",
+                "utf-8",
+                "--newline",
+                "--no-colors",
+                "--progress-template",
+                progress_template,
+                "-o",
+                &out_template_str,
+                "--force-overwrites",
+                "--no-playlist",
+                "--no-warnings",
+                "--force-ipv4",
+                "--geo-bypass",
+                "--concurrent-fragments",
+                "4",
+                "--compat-options",
+                "no-youtube-unavailable-videos",
+                "--extractor-args",
+                "youtube:skip=translated_subs,comments",
+                // SEC-7 (defense-in-depth): sanitise expanded template values so that
+                // untrusted video titles cannot introduce path separators into filenames.
+                "--restrict-filenames",
+                // PERFORMANCE & NLE COMPATIBILITY: Faststart moov atom + universal AAC audio in MP4
+                "--postprocessor-args",
+                merger_postproc_args,
+                // W3-8: Network resilience for DASH/HLS multi-fragment downloads.
+                // A single dropped fragment on a shaky Wi-Fi connection used to
+                // abort the entire download. These flags retry each fragment up
+                // to 10 times with exponential backoff before giving up.
+                "--retries",
+                "10",
+                "--fragment-retries",
+                "10",
+                "--retry-sleep",
+                "fragment:exp=1:20",
+                "--file-access-retries",
+                "5",
+                "--socket-timeout",
+                "30",
+                "--convert-thumbnails",
+                "jpg",
+            ]);
 
-        // Priority 9: Stage temp/.part files into separate temp folder if configured
-        if let Some(ref tp) = resolved_temp_dir {
-            cmd.args(["-P", &format!("temp:{}", tp.to_string_lossy())]);
-        }
+            if allow_insecure_ssl_clone == Some(true) {
+                cmd.arg("--no-check-certificates");
+            }
 
-        // Cookies from browser (opt-in auth for age-restricted / bot-detected videos)
-        for arg in cookies_args(cookies_clone) {
-            cmd.arg(arg);
-        }
+            // Priority 9: Stage temp/.part files into separate temp folder if configured
+            if let Some(ref tp) = resolved_temp_dir {
+                cmd.args(["-P", &format!("temp:{}", tp.to_string_lossy())]);
+            }
+
+            // Cookies from browser (opt-in auth for age-restricted / bot-detected videos)
+            for arg in cookies_args(active_cookies.clone()) {
+                cmd.arg(arg);
+            }
 
         if is_audio_only {
             let audio_selector = if ext == "m4a" || ext == "aac" {
@@ -1611,8 +1613,26 @@ pub async fn start_download(
                     None,
                 );
             }
+            break;
         } else {
             let logs = error_logs.lock().unwrap().join("\n");
+            let logs_lower = logs.to_lowercase();
+            let is_cookie_err = active_cookies.is_some()
+                && (logs_lower.contains("could not copy")
+                    || logs_lower.contains("cookie database")
+                    || logs_lower.contains("failed to decrypt with dpapi")
+                    || logs_lower.contains("permission denied"));
+
+            if is_cookie_err {
+                active_cookies = None;
+                if let Some(state) = app_clone.try_state::<AppState>() {
+                    if let Ok(mut procs) = state.active_processes.lock() {
+                        procs.insert(task_id_clone.clone(), 0);
+                    }
+                }
+                continue;
+            }
+
             let error_code = categorize_error(&logs);
             log_download_error(&app_clone, &task_id_clone, &url_clone, error_code, &logs);
 
@@ -1643,7 +1663,9 @@ pub async fn start_download(
                     Some(&logs),
                 );
             }
+            break;
         }
+        } // end loop
 
         // Checkpoint SQLite WAL log to keep WAL file size bounded
         if let Some(state) = app_clone.try_state::<AppState>() {

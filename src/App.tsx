@@ -1968,6 +1968,7 @@ function detectAudioMime(arr: Uint8Array): string {
       }
     } catch (err: any) {
       if (thisSeq !== analysisSeqRef.current) return;
+      setVideoInfo(null);
       const errStr = err ? err.toString() : "Unknown error";
       if (errStr.includes("DRM_PROTECTED")) {
         setFetchError("DRM_PROTECTED: This media or streaming platform uses hardware-level DRM encryption (Widevine / PlayReady). Devizee complies with copyright standards and cannot download from subscription streaming services.");
@@ -2047,16 +2048,19 @@ function detectAudioMime(arr: Uint8Array): string {
       filesize_approx: null,
     };
 
+    const effectiveBrowser = settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null;
+
     const newItems: BatchItem[] = uniqueLines.map((line, idx) => {
+      const norm = normalizeUrl(line);
       let hostname = "Web";
       try {
-        hostname = new URL(line).hostname.replace(/^www\./, "");
+        hostname = new URL(norm).hostname.replace(/^www\./, "");
       } catch { }
 
       return {
         id: `batch-${Date.now()}-${idx}`,
-        url: line,
-        title: line,
+        url: norm,
+        title: norm,
         thumbnail: "",
         site: hostname,
         format: defaultFmt,
@@ -2070,7 +2074,11 @@ function detectAudioMime(arr: Uint8Array): string {
     // Fetch video info for each item in the background to show thumbnails and titles
     for (const item of newItems) {
       try {
-        const info = await invoke<VideoInfo>("fetch_video_info", { url: item.url });
+        const info = await invoke<VideoInfo>("fetch_video_info", {
+          url: item.url,
+          cookies_from_browser: effectiveBrowser,
+          allow_insecure_ssl: settings.allowInsecureSSL || false,
+        });
         setBatchQueueItems((prev) =>
           prev.map((b) =>
             b.id === item.id

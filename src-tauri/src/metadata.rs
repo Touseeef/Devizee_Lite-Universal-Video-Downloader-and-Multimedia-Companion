@@ -91,20 +91,44 @@ pub fn is_known_drm_service(url: &str) -> bool {
         || lower.contains("spotify.com")
 }
 
-/// Normalizes YouTube Mix links (list=RD...) and tracking query parameters so yt-dlp metadata extraction never fails
+/// Normalizes YouTube video links by stripping playlists (&list=...), mixes (list=RD...),
+/// indexes (&index=...), and tracking parameters so yt-dlp single-video metadata extraction never hangs or fails.
 pub fn sanitize_media_url_for_metadata(url: &str) -> String {
     let trimmed = url.trim();
-    if (trimmed.contains("youtube.com") || trimmed.contains("youtu.be"))
-        && trimmed.contains("list=RD")
-    {
+    if trimmed.contains("youtube.com") || trimmed.contains("youtu.be") {
         if let Some(pos) = trimmed.find("v=") {
             let rest = &trimmed[pos + 2..];
             let vid = rest.split('&').next().unwrap_or(rest);
-            if vid.len() == 11 {
-                return format!("https://www.youtube.com/watch?v={}", vid);
+            let vid_clean = vid.split('?').next().unwrap_or(vid);
+            if vid_clean.len() == 11 {
+                return format!("https://www.youtube.com/watch?v={}", vid_clean);
             }
         } else if let Some(pos) = trimmed.find("youtu.be/") {
             let rest = &trimmed[pos + 9..];
+            let vid = rest
+                .split('?')
+                .next()
+                .unwrap_or(rest)
+                .split('&')
+                .next()
+                .unwrap_or(rest);
+            if vid.len() == 11 {
+                return format!("https://www.youtube.com/watch?v={}", vid);
+            }
+        } else if let Some(pos) = trimmed.find("shorts/") {
+            let rest = &trimmed[pos + 7..];
+            let vid = rest
+                .split('?')
+                .next()
+                .unwrap_or(rest)
+                .split('&')
+                .next()
+                .unwrap_or(rest);
+            if vid.len() == 11 {
+                return format!("https://www.youtube.com/watch?v={}", vid);
+            }
+        } else if let Some(pos) = trimmed.find("embed/") {
+            let rest = &trimmed[pos + 6..];
             let vid = rest
                 .split('?')
                 .next()
@@ -161,7 +185,7 @@ pub async fn fetch_video_info(
         cmd.arg("--no-check-certificates");
     }
 
-    for arg in cookies_args(cookies_from_browser) {
+    for arg in cookies_args(cookies_from_browser.clone()) {
         cmd.arg(arg);
     }
     cmd.arg("--");
@@ -171,7 +195,57 @@ pub async fn fetch_video_info(
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
     // F-20: 30s timeout so a hung YouTube response can't freeze the UI
-    let output = run_command_with_timeout(cmd, 30, "yt-dlp metadata fetch")?;
+    let mut output = run_command_with_timeout(cmd, 30, "yt-dlp metadata fetch")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let err_lower = stderr.to_lowercase();
+
+        // Automatic cookie fallback:
+        // If cookies were requested but failed due to locked browser cookie DB, DPAPI decryption failure,
+        // or file access permission issues, automatically retry without cookies.
+        if cookies_from_browser.is_some()
+            && (err_lower.contains("could not copy")
+                || err_lower.contains("cookie database")
+                || err_lower.contains("failed to decrypt with dpapi")
+                || err_lower.contains("permission denied"))
+        {
+            let mut retry_cmd = Command::new(&yt_dlp_path);
+            retry_cmd.args([
+                "--dump-single-json",
+                "--no-playlist",
+                "--skip-download",
+                "--no-warnings",
+                "--force-ipv4",
+                "--geo-bypass",
+                "--socket-timeout",
+                "30",
+                "--retries",
+                "3",
+                "--compat-options",
+                "no-youtube-unavailable-videos",
+                "--extractor-args",
+                "youtube:skip=translated_subs,comments",
+            ]);
+
+            if allow_insecure_ssl == Some(true) {
+                retry_cmd.arg("--no-check-certificates");
+            }
+            retry_cmd.arg("--");
+            retry_cmd.arg(&target_url);
+
+            #[cfg(target_os = "windows")]
+            retry_cmd.creation_flags(0x08000000);
+
+            if let Ok(retry_output) =
+                run_command_with_timeout(retry_cmd, 30, "yt-dlp metadata retry without cookies")
+            {
+                if retry_output.status.success() {
+                    output = retry_output;
+                }
+            }
+        }
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
