@@ -530,6 +530,14 @@ pub async fn start_download(
     let url_clone = url.clone();
     let cookies_clone = cookies_from_browser.clone();
     let allow_insecure_ssl_clone = allow_insecure_ssl;
+    let video_id_for_cleanup = {
+        let tid = task_id.clone();
+        if let Some(idx) = tid.rfind('-') {
+            tid[..idx].to_string()
+        } else {
+            tid
+        }
+    };
 
     std::thread::spawn(move || {
         // Hold the concurrency permit for the entire lifetime of this
@@ -654,6 +662,10 @@ pub async fn start_download(
                 // Prioritize H.264 video (avc1) and AAC/M4A audio codec streams across all sites.
                 // Guarantees universal import in Adobe Premiere Pro, After Effects, DaVinci, and QuickTime.
                 cmd.args(["-S", "vcodec:h264,acodec:m4a,ext:mp4:m4a"]);
+            } else if ext == "webm" {
+                // NATIVE OPEN WEB STREAM SORT (WebM / VP9 / Opus):
+                // Prioritize native WebM container streams (VP9/AV1 video + Opus audio) with zero transcoding overhead.
+                cmd.args(["-S", "vcodec:vp9,acodec:opus,ext:webm:webm"]);
             }
         }
 
@@ -1403,6 +1415,21 @@ pub async fn start_download(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Clean up any remaining .part or .ytdl files associated with this download or completed video
+            if let Ok(entries) = std::fs::read_dir(&download_dir_clone) {
+                let id_pattern = format!("[{}]", video_id_for_cleanup);
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        let is_temp_ext = fname.ends_with(".part") || fname.ends_with(".ytdl");
+                        if is_temp_ext && (fname.contains(&id_pattern) || (!video_id_for_cleanup.is_empty() && fname.contains(&video_id_for_cleanup))) {
+                            let _ = std::fs::remove_file(&p);
                         }
                     }
                 }

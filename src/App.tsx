@@ -461,7 +461,7 @@ export default function App() {
       launchOnBoot: false,
       minimizeToTray: true,
       checkUpdates: "daily",
-      theme: "dark",
+      theme: "signature",
       autoplay: false,
       // Downloads
       saveFolder: "Downloads/Devizee",
@@ -2352,6 +2352,21 @@ function detectAudioMime(arr: Uint8Array): string {
       ? `${settings.proxyProtocol}://${settings.proxyHost}:${settings.proxyPort}`
       : null;
 
+    // If record previously had a target directory or file_path, extract and respect it
+    let retryBaseDir = settings.saveFolder;
+    let retryVideoDir = settings.videoFolder || null;
+    let retryAudioDir = settings.audioFolder || null;
+
+    if (record.file_path) {
+      const lastSlash = Math.max(record.file_path.lastIndexOf("/"), record.file_path.lastIndexOf("\\"));
+      if (lastSlash > 0) {
+        const folder = record.file_path.substring(0, lastSlash);
+        retryBaseDir = folder;
+        retryVideoDir = folder;
+        retryAudioDir = folder;
+      }
+    }
+
     try {
       await invoke("start_download", {
         taskId: record.id,
@@ -2361,9 +2376,9 @@ function detectAudioMime(arr: Uint8Array): string {
         formatLabel: record.format,
         isAudioOnly: isAudio,
         ext: ext,
-        baseDir: settings.saveFolder,
-        videoDir: settings.videoFolder,
-        audioDir: settings.audioFolder,
+        baseDir: retryBaseDir,
+        videoDir: retryVideoDir,
+        audioDir: retryAudioDir,
         docsDir: settings.generalFolder,
         compDir: settings.compressedFolder,
         progDir: settings.programsFolder,

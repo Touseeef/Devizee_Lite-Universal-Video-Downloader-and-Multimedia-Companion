@@ -1,0 +1,34 @@
+# Devizee Feature Checklist
+
+- [ ] F01: Dashboard Stream Receiver & Analyzer
+- [ ] F02: Dismiss Hero Card
+- [ ] F03: Precision Visual Range Trimmer
+- [ ] F04: Subtitle Harvester
+- [ ] F05: Scheduled Download Modal
+- [ ] F06: Download Queue & Parallel Semaphore
+- [ ] F07: Real-Time Progress, Speed & ETA Display
+- [ ] F08: Task Lifecycle Control (Pause / Resume / Cancel)
+- [ ] F09: Global Queue Toolbar (All vs Selected)
+- [ ] F10: Batch URL & Plaintext Importer
+- [ ] F11: Playlist & Channel Explorer
+- [ ] F12: Expired Token Recovery ("Refresh URL")
+- [ ] F13: Multimedia Hub & Offline Player
+- [ ] F14: 8-Band Web Audio Parametric Equalizer
+- [ ] F15: Waveform Visualizer & Audio Routing
+- [ ] F16: Theatre Mode
+- [ ] F17: Application Settings Manager
+- [ ] F18: 4-Theme Styling Engine
+- [ ] F19: Developer Announcements Drawer
+- [ ] F20: 1-Click yt-dlp Engine Updater
+- [ ] F21: Win32 Job Object Process Isolation
+- [ ] F22: Floating Grabber Action Pill (Extension)
+- [ ] F23: Interactive Media & Link Sniffer (Extension)
+- [ ] F24: Batch Link Collector (Radar Mode, Extension)
+- [ ] F25: "Now Playing" Media Radar (Extension)
+- [ ] F26: Fullscreen Auto-Hide (Extension)
+- [ ] F27: Loopback HTTP Bridge Server
+- [ ] F28: Token Handshake & Origin Security
+- [ ] F29: Custom URI Protocol (`devizee://`)
+- [ ] F30: Smart Pre-Flight Check & Browser Fallback
+- [ ] F31: Universal NLE Formatter (H.264 + AAC MP4)
+- [ ] F32: Orphan Temp Part File Auto-Purge

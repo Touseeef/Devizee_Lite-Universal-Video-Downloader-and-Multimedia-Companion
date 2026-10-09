@@ -166,6 +166,7 @@ export function VideoCard({
     } = vm;
 
     const [isStartingDownload, setIsStartingDownload] = useState(false);
+    const [selectedContainer, setSelectedContainer] = useState<"mp4" | "webm">("mp4");
     const [customSaveFolder, setCustomSaveFolder] = useState<string | null>(null);
     const [videoPlaybackError, setVideoPlaybackError] = useState(false);
     const [isRefreshingStream, setIsRefreshingStream] = useState(false);
@@ -768,14 +769,64 @@ export function VideoCard({
                         </div>
                     </div>
 
-                    {/* Section 1: Video Resolutions */}
-                    <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                            <label className="text-[10px] uppercase font-bold tracking-wider text-tertiary">
-                                🎬 Video Formats (HD / 4K)
-                            </label>
+                    {/* Section 1: Video Resolutions & Container Toggle */}
+                    <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <label className="text-[10px] uppercase font-bold tracking-wider text-tertiary">
+                                    🎬 Video Formats
+                                </label>
+                                {/* Modern Container Pill Switcher: MP4 (Universal NLE) vs WebM (Open Web) */}
+                                <div className="inline-flex items-center p-0.5 rounded-lg bg-surface-2 border border-border-subtle shadow-2xs">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedContainer("mp4");
+                                            if (selectedFormat && !selectedFormat.is_audio_only) {
+                                                const newFmt = {
+                                                    ...selectedFormat,
+                                                    ext: "mp4",
+                                                    label: selectedFormat.label.replace(/\(WebM\)/i, "").trim(),
+                                                };
+                                                setSelectedFormat(newFmt);
+                                            }
+                                        }}
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${selectedContainer === "mp4"
+                                            ? "bg-surface-1 text-accent shadow-xs border border-border-subtle"
+                                            : "text-secondary hover:text-primary"
+                                            }`}
+                                        title="MP4 container (H.264 + AAC): Universal timeline compatibility for Premiere Pro, DaVinci Resolve, and Final Cut Pro"
+                                    >
+                                        MP4 <span className="opacity-70 font-normal text-[9px] hidden sm:inline">(Universal)</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedContainer("webm");
+                                            if (selectedFormat && !selectedFormat.is_audio_only) {
+                                                const baseLabel = selectedFormat.label.replace(/\(WebM\)/i, "").trim();
+                                                const newFmt = {
+                                                    ...selectedFormat,
+                                                    ext: "webm",
+                                                    label: `${baseLabel} (WebM)`,
+                                                };
+                                                setSelectedFormat(newFmt);
+                                            }
+                                        }}
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${selectedContainer === "webm"
+                                            ? "bg-surface-1 text-accent shadow-xs border border-border-subtle"
+                                            : "text-secondary hover:text-primary"
+                                            }`}
+                                        title="WebM container (VP9/AV1 + Opus): Fast direct mux, native web streams, Discord & browser playback"
+                                    >
+                                        WebM <span className="opacity-70 font-normal text-[9px] hidden sm:inline">(Open Web)</span>
+                                    </button>
+                                </div>
+                            </div>
                             {!isAudioSelected && selectedFormat && (
-                                <span className="text-[11px] text-accent font-semibold">Active: {selectedFormat.label}</span>
+                                <span className="text-[11px] text-accent font-semibold">
+                                    Active: {selectedFormat.label} [{selectedContainer.toUpperCase()}]
+                                </span>
                             )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -791,17 +842,24 @@ export function VideoCard({
                             ) : (
                                 <>
                                     {videoInfo.video_formats.slice(0, 4).map((f) => {
-                                        const isSelected = selectedFormat?.format_id === f.format_id && !selectedFormat?.is_audio_only;
+                                        const isSelected = selectedFormat?.format_id === f.format_id && !selectedFormat?.is_audio_only && (selectedFormat?.ext?.toLowerCase() === selectedContainer);
+                                        const displayLabel = selectedContainer === "webm" ? `${f.label} (WebM)` : f.label;
                                         return (
                                             <button
-                                                key={f.format_id + f.label}
+                                                key={f.format_id + f.label + selectedContainer}
                                                 type="button"
-                                                onClick={() => setSelectedFormat(f)}
+                                                onClick={() => {
+                                                    setSelectedFormat({
+                                                        ...f,
+                                                        ext: selectedContainer,
+                                                        label: displayLabel,
+                                                    });
+                                                }}
                                                 className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-semibold transition-all border cursor-pointer whitespace-nowrap ${isSelected
                                                     ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold shadow-xs"
                                                     : "bg-surface-2 text-primary border-border-subtle hover:border-accent/40 hover:bg-surface-3"
                                                     }`}
-                                                title={`Download video in ${f.label}`}
+                                                title={`Download video in ${f.label} as ${selectedContainer.toUpperCase()}`}
                                             >
                                                 {f.label}
                                             </button>
@@ -816,7 +874,14 @@ export function VideoCard({
                                                 value={isDropdownSelected ? selectedFormat?.format_id : ""}
                                                 onChange={(e) => {
                                                     const f = videoInfo.video_formats?.find(x => x.format_id === e.target.value);
-                                                    if (f) setSelectedFormat(f);
+                                                    if (f) {
+                                                        const displayLabel = selectedContainer === "webm" ? `${f.label} (WebM)` : f.label;
+                                                        setSelectedFormat({
+                                                            ...f,
+                                                            ext: selectedContainer,
+                                                            label: displayLabel,
+                                                        });
+                                                    }
                                                 }}
                                                 className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-medium outline-none cursor-pointer border whitespace-nowrap ${isDropdownSelected
                                                     ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold"

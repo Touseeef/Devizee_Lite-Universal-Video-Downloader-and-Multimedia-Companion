@@ -5,7 +5,7 @@ export function useThemeManager(
     updateSetting?: (key: string, val: any) => void
 ) {
     const [theme, setTheme] = useState<string>(() => {
-        return initialTheme || localStorage.getItem("devizee_theme") || "dark";
+        return initialTheme || localStorage.getItem("devizee_theme") || "signature";
     });
 
     const handleThemeChange = (newTheme: string) => {
