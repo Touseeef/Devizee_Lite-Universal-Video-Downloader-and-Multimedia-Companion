@@ -97,13 +97,10 @@ pub fn init_db(app: &AppHandle) -> Result<Connection> {
             // Retry with a fresh file. If this also fails, the directory is
             // unwritable — surface a real error to the caller instead of panicking.
             Connection::open(&db_path).map_err(|e2| {
-                rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    format!(
-                        "Database unrecoverable. Quarantined to {:?} but could not create fresh DB: {}",
-                        quarantine, e2
-                    ),
-                )))
+                rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(format!(
+                    "Database unrecoverable. Quarantined to {:?} but could not create fresh DB: {}",
+                    quarantine, e2
+                ))))
             })?
         }
     };

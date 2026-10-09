@@ -16,7 +16,11 @@ pub fn get_installed_browsers() -> Vec<String> {
         if p.join("Microsoft").join("Edge").join("User Data").exists() {
             browsers.push("edge".to_string());
         }
-        if p.join("BraveSoftware").join("Brave-Browser").join("User Data").exists() {
+        if p.join("BraveSoftware")
+            .join("Brave-Browser")
+            .join("User Data")
+            .exists()
+        {
             browsers.push("brave".to_string());
         }
         if p.join("Vivaldi").join("User Data").exists() {
@@ -37,14 +41,21 @@ pub fn get_installed_browsers() -> Vec<String> {
     browsers
 }
 
-/// Spawns a lightweight local HTTP server bound exclusively to 127.0.0.1:42421.
+pub const DEFAULT_BRIDGE_PORT: u16 = 42421;
+pub const BRIDGE_TOKEN_FILE: &str = "bridge_token";
+pub const HEADER_TOKEN: &str = "x-devizee-token";
+
+/// Spawns a lightweight local HTTP server bound exclusively to 127.0.0.1.
 /// Allows the Devizee browser extension to communicate seamlessly with zero configuration.
 pub fn start_local_http_bridge(app_handle: tauri::AppHandle, port: u16) {
     let addr = ("127.0.0.1", port);
     let listener = match std::net::TcpListener::bind(addr) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("[Devizee Bridge] Local port {} unavailable (already running or in use): {}", port, e);
+            eprintln!(
+                "[Devizee Bridge] Local port {} unavailable (already running or in use): {}",
+                port, e
+            );
             return;
         }
     };
@@ -69,14 +80,12 @@ pub fn start_local_http_bridge(app_handle: tauri::AppHandle, port: u16) {
 
     let token_clone = token.clone();
     std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            if let Ok(mut stream) = stream {
-                let app = app_handle.clone();
-                let token = token_clone.clone();
-                std::thread::spawn(move || {
-                    handle_bridge_connection(&mut stream, &app, &token);
-                });
-            }
+        for mut stream in listener.incoming().flatten() {
+            let app = app_handle.clone();
+            let token = token_clone.clone();
+            std::thread::spawn(move || {
+                handle_bridge_connection(&mut stream, &app, &token);
+            });
         }
     });
 }
@@ -124,7 +133,9 @@ fn handle_bridge_connection(
     // SECURITY: Block external websites from triggering downloads.
     // Browsers forbid web pages from setting chrome-extension:// or moz-extension:// Origin.
     let is_valid_extension_origin = match origin.as_deref() {
-        Some(o) => o.starts_with("chrome-extension://") || o.starts_with("moz-extension://") || o == "null",
+        Some(o) => {
+            o.starts_with("chrome-extension://") || o.starts_with("moz-extension://") || o == "null"
+        }
         None => true, // Direct loopback service worker or extension call without Origin
     };
 
@@ -135,7 +146,10 @@ fn handle_bridge_connection(
 
     // If an external web page attempts cross-origin access, reject immediately with 403 Forbidden!
     if let Some(ref o) = origin {
-        if !o.starts_with("chrome-extension://") && !o.starts_with("moz-extension://") && o != "null" {
+        if !o.starts_with("chrome-extension://")
+            && !o.starts_with("moz-extension://")
+            && o != "null"
+        {
             let resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nForbidden: Cross-origin web requests are blocked.";
             let _ = stream.write_all(resp.as_bytes());
             let _ = stream.flush();
@@ -163,7 +177,8 @@ fn handle_bridge_connection(
             "app": "Devizee Lite",
             "port": 42421,
             "version": app_version
-        }).to_string();
+        })
+        .to_string();
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}\r\n\r\n{}",
             body.len(),

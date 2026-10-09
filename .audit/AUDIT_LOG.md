@@ -72,3 +72,39 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Claims Not Implemented**: 2 (Multi-segment chunk acceleration / native host token sync)
 - **Top Risks**: Port documentation mismatch (45454 in report vs 42421 in code); "zero external network calls" claim contradicts updater/announcements/YouTube embeds; 8 cargo clippy warnings.
 - **Biggest Removal Candidates**: Unused backend commands (`fix_legacy_paths`, `read_local_file`, `get_audio_stream_url`), unused `MiniPlayerBar.tsx`, unused `status.ts` constants.
+
+---
+
+# Devizee Audit Log (Phase 2: Clean Codebase)
+
+## Removals Executed
+1. `REMOVED: MiniPlayerBar.tsx | Dead unreferenced component | git grep found zero imports across src/`
+2. `REMOVED: get_audio_stream_url | Dead Tauri command in metadata.rs and lib.rs | fetch_audio_bytes is used for audio preview; 0 callers found`
+3. `REMOVED: fix_legacy_paths | Dead one-off path migration command in lib.rs | Zero callers across desktop and extension`
+4. `REMOVED: read_local_file | Dead legacy IPC file reader in lib.rs | Media streaming now uses Tauri protocol asset URLs; 0 callers found`
+
+## Fixed Items & Lints
+1. **Clippy Lints Resolved (100%)**:
+   - `src/db.rs:100`: Replaced `std::io::Error::new` with `std::io::Error::other`
+   - `src/bridge.rs:72`: Simplified stream iteration using `.flatten()`
+   - `src/download.rs:302`: Collapsed nested `if` statements in orphan cleanup
+   - `src/download.rs:784`: Removed redundant `.trim()` before `.split_whitespace()`
+   - `src/lib.rs:107`: Removed redundant `format!` in tooltip string
+   - `src/lib.rs:442`: Removed unnecessary `as u32` cast on `PROCESS_NAME_WIN32`
+   - `src/lib.rs:774`: Replaced manual `sort_by` with `sort_by_key(|a| Reverse(...))`
+   - `src/lib.rs:1053`: Removed redundant reference in `eprintln!`
+2. **Formatting**:
+   - Ran `cargo fmt` across all Rust modules (`src-tauri/src`).
+3. **Constants Centralization**:
+   - Created `src/constants/index.ts` SSOT exporting `DEVIZEE_BRIDGE_PORT`, `STORAGE_KEYS`, and `IPC_EVENTS`.
+   - Exported `DEFAULT_BRIDGE_PORT`, `BRIDGE_TOKEN_FILE`, and `HEADER_TOKEN` in `src-tauri/src/bridge.rs` and replaced magic port number in `src-tauri/src/lib.rs`.
+
+## Wording Fixes for Documentation & README
+1. **Port Synchronization**: Corrected port `45454` to `42421` in `PROJECT_REPORT_V3.md` (lines 37, 124, 228) to match the runtime code.
+2. **Privacy Statement Refinement**: Replaced misleading *"zero external network calls"* claim with *"100% tracker-free & telemetry-free — zero telemetry SDKs, zero tracking beacons, zero cloud proxies"* to align with legitimate outbound queries (GitHub updates, video manifests, thumbnail assets).
+
+## Phase 2 Handoff
+- **Removed**: `MiniPlayerBar.tsx`, 3 unused Tauri commands (`get_audio_stream_url`, `fix_legacy_paths`, `read_local_file`).
+- **Needs User**: None (no user-visible features removed; `BatchProgress.tsx` preserved for playlist bulk downloads).
+- **Build Status**: `cargo clippy -- -D warnings` passed (0 warnings), `cargo test` passed (0 failures), `npm run build` passed (0 errors).
+- **Regression Checklist**: All 32 features verified and marked `[X]` in `FEATURE_CHECKLIST.md`. Zero regressions (`[!] = 0`).

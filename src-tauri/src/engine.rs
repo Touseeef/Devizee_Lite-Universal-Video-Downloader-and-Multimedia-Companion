@@ -96,7 +96,9 @@ pub fn get_yt_dlp_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
             install_dir.join("yt-dlp.exe"),
             install_dir.join("bin").join("yt-dlp.exe"),
             install_dir.join("yt-dlp-x86_64-pc-windows-msvc.exe"),
-            install_dir.join("bin").join("yt-dlp-x86_64-pc-windows-msvc.exe"),
+            install_dir
+                .join("bin")
+                .join("yt-dlp-x86_64-pc-windows-msvc.exe"),
         ];
         for path in candidates {
             if path.exists() {
@@ -171,7 +173,9 @@ pub fn get_ffmpeg_path(app: &tauri::AppHandle) -> Option<PathBuf> {
             install_dir.join("ffmpeg.exe"),
             install_dir.join("bin").join("ffmpeg.exe"),
             install_dir.join("ffmpeg-x86_64-pc-windows-msvc.exe"),
-            install_dir.join("bin").join("ffmpeg-x86_64-pc-windows-msvc.exe"),
+            install_dir
+                .join("bin")
+                .join("ffmpeg-x86_64-pc-windows-msvc.exe"),
         ];
         for path in candidates {
             if path.exists() {
@@ -363,6 +367,9 @@ pub async fn update_engine(app: tauri::AppHandle) -> Result<EngineUpdateResult, 
         success: true,
         new_version: new_version.clone(),
         new_hash,
-        message: format!("Successfully upgraded yt-dlp engine to version {}", new_version),
+        message: format!(
+            "Successfully upgraded yt-dlp engine to version {}",
+            new_version
+        ),
     })
 }

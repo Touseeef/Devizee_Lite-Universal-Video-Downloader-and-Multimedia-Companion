@@ -94,7 +94,9 @@ pub fn is_known_drm_service(url: &str) -> bool {
 /// Normalizes YouTube Mix links (list=RD...) and tracking query parameters so yt-dlp metadata extraction never fails
 pub fn sanitize_media_url_for_metadata(url: &str) -> String {
     let trimmed = url.trim();
-    if (trimmed.contains("youtube.com") || trimmed.contains("youtu.be")) && trimmed.contains("list=RD") {
+    if (trimmed.contains("youtube.com") || trimmed.contains("youtu.be"))
+        && trimmed.contains("list=RD")
+    {
         if let Some(pos) = trimmed.find("v=") {
             let rest = &trimmed[pos + 2..];
             let vid = rest.split('&').next().unwrap_or(rest);
@@ -103,7 +105,13 @@ pub fn sanitize_media_url_for_metadata(url: &str) -> String {
             }
         } else if let Some(pos) = trimmed.find("youtu.be/") {
             let rest = &trimmed[pos + 9..];
-            let vid = rest.split('?').next().unwrap_or(rest).split('&').next().unwrap_or(rest);
+            let vid = rest
+                .split('?')
+                .next()
+                .unwrap_or(rest)
+                .split('&')
+                .next()
+                .unwrap_or(rest);
             if vid.len() == 11 {
                 return format!("https://www.youtube.com/watch?v={}", vid);
             }
@@ -180,7 +188,11 @@ pub async fn fetch_video_info(
             || err_lower.contains("age verification")
             || err_lower.contains("cookies are needed")
             || err_lower.contains("401 unauthorized")
-            || (err_lower.contains("403 forbidden") && (url.contains("instagram.com") || url.contains("tiktok.com") || url.contains("twitter.com") || url.contains("x.com")))
+            || (err_lower.contains("403 forbidden")
+                && (url.contains("instagram.com")
+                    || url.contains("tiktok.com")
+                    || url.contains("twitter.com")
+                    || url.contains("x.com")))
         {
             return Err(format!("AUTH_REQUIRED: {}", cleaned_error));
         }
@@ -346,7 +358,10 @@ pub async fn fetch_video_info(
             }
         }
     }
-    if let Some(autos) = json_val.get("automatic_captions").and_then(|s| s.as_object()) {
+    if let Some(autos) = json_val
+        .get("automatic_captions")
+        .and_then(|s| s.as_object())
+    {
         for k in autos.keys() {
             if !sub_langs.contains(k) {
                 sub_langs.push(k.clone());
@@ -385,47 +400,6 @@ pub async fn fetch_video_info(
         subtitle_languages: Some(sub_langs),
         chapters,
     })
-}
-
-#[tauri::command]
-pub async fn get_audio_stream_url(
-    url: String,
-    cookies_from_browser: Option<String>,
-    app: tauri::AppHandle,
-) -> Result<String, String> {
-    let yt_dlp_path = get_yt_dlp_path(&app)?;
-    let mut cmd = Command::new(&yt_dlp_path);
-    cmd.args([
-        "-f",
-        "bestaudio/best",
-        "-g",
-        "--no-playlist",
-        "--force-ipv4",
-        "--geo-bypass",
-        "--socket-timeout",
-        "30",
-        "--retries",
-        "3",
-        "--no-warnings",
-        "--extractor-args",
-        "youtube:skip=translated_subs,comments",
-    ]);
-    for arg in cookies_args(cookies_from_browser) {
-        cmd.arg(arg);
-    }
-    cmd.arg(&url);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x08000000);
-
-    // Bug 8: 30s timeout — hung DNS / dead socket would freeze the UI.
-    let output = run_command_with_timeout(cmd, 30, "yt-dlp audio stream url")?;
-    if output.status.success() {
-        let stream_url = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !stream_url.is_empty() {
-            return Ok(stream_url);
-        }
-    }
-    Err("Could not retrieve audio stream URL".to_string())
 }
 
 #[tauri::command]

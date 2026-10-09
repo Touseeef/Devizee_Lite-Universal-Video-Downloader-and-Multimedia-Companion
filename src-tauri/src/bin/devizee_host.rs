@@ -128,9 +128,7 @@ fn dispatch_url(url: &str) {
             use std::os::windows::ffi::OsStrExt;
 
             // URL-encode the http URL so it is safe as a query parameter value
-            let encoded_url = url
-                .replace('&', "%26")
-                .replace('#', "%23");
+            let encoded_url = url.replace('&', "%26").replace('#', "%23");
             let deep_link = format!("streamgrab://download?url={}", encoded_url);
 
             // Convert to wide string (null-terminated UTF-16) for ShellExecuteW
@@ -138,20 +136,17 @@ fn dispatch_url(url: &str) {
                 .encode_wide()
                 .chain(once(0u16))
                 .collect();
-            let verb: Vec<u16> = OsStr::new("open")
-                .encode_wide()
-                .chain(once(0u16))
-                .collect();
+            let verb: Vec<u16> = OsStr::new("open").encode_wide().chain(once(0u16)).collect();
 
             unsafe {
                 use windows_sys::Win32::UI::Shell::ShellExecuteW;
                 ShellExecuteW(
-                    0,                    // hwnd: no parent window
-                    verb.as_ptr(),        // lpOperation: "open"
-                    wide.as_ptr(),        // lpFile: the streamgrab:// URL
-                    std::ptr::null(),     // lpParameters
-                    std::ptr::null(),     // lpDirectory
-                    1,                    // nShowCmd: SW_SHOWNORMAL
+                    0,                // hwnd: no parent window
+                    verb.as_ptr(),    // lpOperation: "open"
+                    wide.as_ptr(),    // lpFile: the streamgrab:// URL
+                    std::ptr::null(), // lpParameters
+                    std::ptr::null(), // lpDirectory
+                    1,                // nShowCmd: SW_SHOWNORMAL
                 );
             }
         }

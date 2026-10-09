@@ -8,20 +8,24 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
 
-pub(crate) mod db;
 pub mod bridge;
+pub(crate) mod db;
 pub mod download;
 pub mod engine;
 pub mod metadata;
 pub mod status;
-pub use download::{cancel_download, cleanup_orphan_parts, pause_download, start_download, DownloadProgressPayload};
+pub use download::{
+    cancel_download, cleanup_orphan_parts, pause_download, start_download, DownloadProgressPayload,
+};
 pub use engine::{compute_file_sha256, get_ffmpeg_path, get_yt_dlp_path};
-pub use metadata::{cookies_args, is_known_drm_service, Chapter, FormatOption, PlaylistEntry, PlaylistInfo, VideoInfo};
+pub use metadata::{
+    cookies_args, is_known_drm_service, Chapter, FormatOption, PlaylistEntry, PlaylistInfo,
+    VideoInfo,
+};
 pub use status::DownloadStatus;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
-
 
 /// F-20: Run a Command with a hard timeout. Kills the process tree if it
 /// doesn't complete in time. Prevents UI freezes when yt-dlp hangs on a
@@ -85,9 +89,6 @@ pub(crate) fn run_command_with_timeout(
     Ok(output)
 }
 
-
-
-
 /// Closes the application completely when the user closes the window with minimizeToTray disabled.
 #[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
@@ -104,9 +105,12 @@ fn update_tray_status(
 ) -> Result<(), String> {
     if let Some(tray) = app.tray_by_id("main-tray") {
         let tooltip = if has_error {
-            format!("Devizee Lite - ⚠️ Download issue requires attention")
+            "Devizee Lite - ⚠️ Download issue requires attention".to_string()
         } else if active_count > 0 {
-            format!("Devizee Lite - Downloading: {:.0}% ({} active)", percent, active_count)
+            format!(
+                "Devizee Lite - Downloading: {:.0}% ({} active)",
+                percent, active_count
+            )
         } else {
             "Devizee Lite - Universal Video Downloader".to_string()
         };
@@ -125,13 +129,14 @@ fn update_tray_status(
                 for y in (center_y - dot_radius)..=(center_y + dot_radius) {
                     for x in (center_x - dot_radius)..=(center_x + dot_radius) {
                         if x >= 0 && x < width as i32 && y >= 0 && y < height as i32 {
-                            let dist_sq = (x - center_x) * (x - center_x) + (y - center_y) * (y - center_y);
+                            let dist_sq =
+                                (x - center_x) * (x - center_x) + (y - center_y) * (y - center_y);
                             if dist_sq <= dot_radius * dot_radius {
                                 let idx = ((y as u32 * width + x as u32) * 4) as usize;
                                 if idx + 3 < rgba.len() {
-                                    rgba[idx] = 245;     // R (Amber yellow)
+                                    rgba[idx] = 245; // R (Amber yellow)
                                     rgba[idx + 1] = 158; // G
-                                    rgba[idx + 2] = 11;  // B
+                                    rgba[idx + 2] = 11; // B
                                     rgba[idx + 3] = 255; // A
                                 }
                             }
@@ -148,11 +153,12 @@ fn update_tray_status(
                 for y in (center_y - dot_radius)..=(center_y + dot_radius) {
                     for x in (center_x - dot_radius)..=(center_x + dot_radius) {
                         if x >= 0 && x < width as i32 && y >= 0 && y < height as i32 {
-                            let dist_sq = (x - center_x) * (x - center_x) + (y - center_y) * (y - center_y);
+                            let dist_sq =
+                                (x - center_x) * (x - center_x) + (y - center_y) * (y - center_y);
                             if dist_sq <= dot_radius * dot_radius {
                                 let idx = ((y as u32 * width + x as u32) * 4) as usize;
                                 if idx + 3 < rgba.len() {
-                                    rgba[idx] = 16;      // R (Green)
+                                    rgba[idx] = 16; // R (Green)
                                     rgba[idx + 1] = 185; // G
                                     rgba[idx + 2] = 129; // B
                                     rgba[idx + 3] = 255; // A
@@ -163,12 +169,13 @@ fn update_tray_status(
                 }
                 // Progress bar on bottom edge of the icon
                 let bar_h = (height / 16).max(2);
-                let progress_w = ((width as f32 * (percent / 100.0).clamp(0.05, 1.0)) as u32).min(width);
+                let progress_w =
+                    ((width as f32 * (percent / 100.0).clamp(0.05, 1.0)) as u32).min(width);
                 for y in (height - bar_h)..height {
                     for x in 0..progress_w {
                         let idx = ((y * width + x) * 4) as usize;
                         if idx + 3 < rgba.len() {
-                            rgba[idx] = 20;      // Teal / Cyan
+                            rgba[idx] = 20; // Teal / Cyan
                             rgba[idx + 1] = 184;
                             rgba[idx + 2] = 166;
                             rgba[idx + 3] = 255;
@@ -183,58 +190,6 @@ fn update_tray_status(
         }
     }
     Ok(())
-}
-
-
-#[tauri::command]
-fn fix_legacy_paths(state: tauri::State<AppState>) -> Result<usize, String> {
-    // SEC-10: Handle poisoned lock gracefully instead of panicking
-    let mut conn = state
-        .db_conn
-        .lock()
-        .map_err(|_| "Database lock poisoned".to_string())?;
-    let records = db::get_all_downloads(&conn).map_err(|e| e.to_string())?;
-    let mut fixed = 0usize;
-
-    // Edge Case: Wrap in transaction so sudden exit or crash leaves database in consistent state
-    let tx = conn
-        .transaction()
-        .map_err(|e| format!("Failed to begin transaction: {}", e))?;
-
-    for rec in records {
-        let old_path = match &rec.file_path {
-            Some(p) => p.clone(),
-            None => continue,
-        };
-
-        let needs_fix = old_path.contains("Downloads\\Devizee\\Downloads\\Devizee\\")
-            || old_path.contains("Downloads/Devizee/Downloads/Devizee/");
-        if !needs_fix {
-            continue;
-        }
-
-        let new_path = old_path
-            .replace(
-                "Downloads\\Devizee\\Downloads\\Devizee\\",
-                "Downloads\\Devizee\\",
-            )
-            .replace("Downloads/Devizee/Downloads/Devizee/", "Downloads/Devizee/");
-
-        let _ = db::update_download_status(
-            &tx,
-            &rec.id,
-            &rec.status,
-            rec.percent,
-            Some(&new_path),
-            None,
-            None,
-        );
-        fixed += 1;
-    }
-
-    tx.commit()
-        .map_err(|e| format!("Failed to commit transaction: {}", e))?;
-    Ok(fixed)
 }
 
 #[tauri::command]
@@ -404,7 +359,6 @@ fn set_autostart(enable: bool) -> Result<(), String> {
     Ok(())
 }
 
-
 pub struct AppState {
     pub db_conn: std::sync::Mutex<rusqlite::Connection>,
     pub active_processes: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u32>>>,
@@ -437,12 +391,8 @@ pub(crate) fn is_safe_to_kill(pid: u32) -> bool {
 
         let mut buf: [u16; 260] = [0; 260];
         let mut size: u32 = 260;
-        let ok = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32 as u32,
-            buf.as_mut_ptr(),
-            &mut size,
-        );
+        let ok =
+            QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut size);
         let _ = CloseHandle(handle);
 
         if ok == 0 {
@@ -528,70 +478,6 @@ async fn fetch_audio_bytes(
 }
 
 #[tauri::command]
-async fn read_local_file(path: String, app: tauri::AppHandle) -> Result<Vec<u8>, String> {
-    // SEC-3: Restrict file reads to the download directory tree.
-    // Any path that canonicalizes outside Downloads/Devizee (or the user-configured
-    // equivalent) is rejected — this prevents a compromised frontend from reading
-    // SSH keys, browser cookies, or arbitrary system files.
-
-    let p = std::path::Path::new(&path);
-
-    // Require the file to actually exist before canonicalizing
-    if !p.exists() || !p.is_file() {
-        return Err("File not found".to_string());
-    }
-
-    let canonical = p
-        .canonicalize()
-        .map_err(|e| format!("Path resolution failed: {}", e))?;
-
-    // Determine the allowed root: system Downloads/Devizee
-    let allowed_root = app
-        .path()
-        .download_dir()
-        .map(|d| d.join("Devizee"))
-        .unwrap_or_else(|_| std::path::PathBuf::from("."));
-
-    // Try to canonicalize the allowed root; if it doesn't exist yet, use it as-is
-    let allowed_canonical = allowed_root.canonicalize().unwrap_or(allowed_root);
-
-    // F-16: normalize case on Windows for UNC path prefix comparison.
-    let canon_str = canonical.to_string_lossy().to_lowercase();
-    let allowed_str = allowed_canonical.to_string_lossy().to_lowercase();
-    let stripped_canon = canon_str.strip_prefix(r"\\?\").unwrap_or(&canon_str);
-    let stripped_allowed = allowed_str.strip_prefix(r"\\?\").unwrap_or(&allowed_str);
-
-    // Bug 1 fix: allow any file recorded in the DB, even if the user
-    // configured a custom download folder (e.g. D:\Media). Without this,
-    // users on custom paths cannot preview their own downloads.
-    let mut is_known_download = false;
-    if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(conn) = state.db_conn.lock() {
-            if let Ok(records) = db::get_all_downloads(&conn) {
-                let norm_target = path.replace('\\', "/").to_lowercase();
-                is_known_download = records.iter().any(|r| {
-                    if let Some(ref rp) = r.file_path {
-                        if rp.replace('\\', "/").to_lowercase() == norm_target {
-                            return true;
-                        }
-                        if let Ok(canon_r) = std::path::Path::new(rp).canonicalize() {
-                            return canon_r == canonical;
-                        }
-                    }
-                    false
-                });
-            }
-        }
-    }
-
-    if !is_known_download && !stripped_canon.starts_with(stripped_allowed) {
-        return Err("Access denied: file is outside the Devizee download directory".to_string());
-    }
-
-    std::fs::read(&canonical).map_err(|e| format!("read_local_file failed: {}", e))
-}
-
-#[tauri::command]
 fn read_subtitle_file(path: String) -> Result<String, String> {
     let p = std::path::Path::new(&path);
     if !p.exists() || !p.is_file() {
@@ -607,8 +493,8 @@ fn read_subtitle_file(path: String) -> Result<String, String> {
         return Err("Unsupported subtitle format. Please select an .srt or .vtt file.".to_string());
     }
 
-    let content = std::fs::read_to_string(p)
-        .map_err(|e| format!("Failed to read subtitle file: {}", e))?;
+    let content =
+        std::fs::read_to_string(p).map_err(|e| format!("Failed to read subtitle file: {}", e))?;
 
     if content.trim_start().starts_with("WEBVTT") {
         return Ok(content);
@@ -743,7 +629,9 @@ fn scan_local_folder(path: String, app: tauri::AppHandle) -> Result<Vec<LocalMed
                     let cached_thumb = if is_vid {
                         if let Some(td) = thumb_dir {
                             let tp = td.join(format!("{}.jpg", hash_id));
-                            if tp.exists() && std::fs::metadata(&tp).map(|m| m.len() > 0).unwrap_or(false) {
+                            if tp.exists()
+                                && std::fs::metadata(&tp).map(|m| m.len() > 0).unwrap_or(false)
+                            {
                                 Some(tp.to_string_lossy().to_string())
                             } else {
                                 None
@@ -771,15 +659,12 @@ fn scan_local_folder(path: String, app: tauri::AppHandle) -> Result<Vec<LocalMed
     }
 
     process_dir(&root, &mut results, thumb_dir.as_ref(), 0);
-    results.sort_by(|a, b| b.modified_time.cmp(&a.modified_time));
+    results.sort_by_key(|a| std::cmp::Reverse(a.modified_time));
     Ok(results)
 }
 
 #[tauri::command]
-async fn get_video_thumbnail(
-    file_path: String,
-    app: tauri::AppHandle,
-) -> Result<String, String> {
+async fn get_video_thumbnail(file_path: String, app: tauri::AppHandle) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let p = PathBuf::from(file_path.trim());
         if !p.exists() || !p.is_file() {
@@ -792,10 +677,7 @@ async fn get_video_thumbnail(
         norm_key.hash(&mut hasher);
         let hash_id = format!("{:x}", hasher.finish());
 
-        let local_data = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|e| e.to_string())?;
+        let local_data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
         let thumb_dir = local_data.join("thumbnails");
         let _ = std::fs::create_dir_all(&thumb_dir);
         let thumb_path = thumb_dir.join(format!("{}.jpg", hash_id));
@@ -888,7 +770,6 @@ async fn get_video_thumbnail(
     .await
     .map_err(|e| format!("Thumbnail generation thread error: {}", e))?
 }
-
 
 #[tauri::command]
 fn get_history(state: tauri::State<AppState>) -> Result<Vec<db::DownloadRecord>, String> {
@@ -1050,7 +931,7 @@ pub fn run() {
                         } else {
                             eprintln!(
                                 "[Devizee] Deep link rejected: scheme not http/https ({})",
-                                &decoded.chars().take(40).collect::<String>()
+                                decoded.chars().take(40).collect::<String>()
                             );
                         }
                     }
@@ -1381,8 +1262,8 @@ pub fn run() {
                 });
             }
 
-            // Start local loopback HTTP bridge for browser extension communication (port 42421)
-            bridge::start_local_http_bridge(app.handle().clone(), 42421);
+            // Start local loopback HTTP bridge for browser extension communication
+            bridge::start_local_http_bridge(app.handle().clone(), bridge::DEFAULT_BRIDGE_PORT);
 
             Ok(())
         })
@@ -1390,7 +1271,6 @@ pub fn run() {
             metadata::fetch_video_info,
             metadata::fetch_playlist_info,
             metadata::search_youtube,
-            metadata::get_audio_stream_url,
             metadata::get_video_stream_url,
             download::start_download,
             download::pause_download,
@@ -1402,8 +1282,6 @@ pub fn run() {
             delete_history_file,
             set_autostart,
             fetch_audio_bytes,
-            fix_legacy_paths,
-            read_local_file,
             read_subtitle_file,
             download::cleanup_orphan_parts,
             exit_app,

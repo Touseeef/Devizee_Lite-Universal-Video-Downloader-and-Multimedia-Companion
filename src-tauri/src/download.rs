@@ -299,10 +299,8 @@ pub(crate) fn cleanup_orphan_part_files(root: &std::path::Path) -> usize {
                 continue;
             }
             if let Ok(mtime) = meta.modified() {
-                if mtime < cutoff {
-                    if std::fs::remove_file(&path).is_ok() {
-                        *removed += 1;
-                    }
+                if mtime < cutoff && std::fs::remove_file(&path).is_ok() {
+                    *removed += 1;
                 }
             }
         }
@@ -627,7 +625,11 @@ pub async fn start_download(
                 "ba/b"
             };
 
-            let effective_fmt = if format_id.contains("bestaudio") || format_id.is_empty() || format_id.contains('(') || format_id.contains(' ') {
+            let effective_fmt = if format_id.contains("bestaudio")
+                || format_id.is_empty()
+                || format_id.contains('(')
+                || format_id.contains(' ')
+            {
                 audio_selector
             } else {
                 &format_id
@@ -651,7 +653,10 @@ pub async fn start_download(
                 || format_id.contains(' ')
             {
                 "bestvideo+bestaudio/best".to_string()
-            } else if !format_id.contains('/') && !format_id.contains('+') && !format_id.contains("best") {
+            } else if !format_id.contains('/')
+                && !format_id.contains('+')
+                && !format_id.contains("best")
+            {
                 format!("{}+bestaudio/best", format_id)
             } else {
                 format_id.clone()
@@ -696,10 +701,7 @@ pub async fn start_download(
             if langs == "all" {
                 // When "all" is requested, only write official/manual subtitles.
                 // Requesting 100+ machine-translated auto-subs triggers YouTube HTTP 429 Too Many Requests.
-                cmd.args([
-                    "--write-subs",
-                    "--embed-subs",
-                ]);
+                cmd.args(["--write-subs", "--embed-subs"]);
             } else {
                 cmd.args([
                     "--write-subs",
@@ -781,7 +783,7 @@ pub async fn start_download(
                 "--max-sleep-interval",
             ];
 
-            let tokens: Vec<&str> = flags.trim().split_whitespace().collect();
+            let tokens: Vec<&str> = flags.split_whitespace().collect();
             let mut i = 0;
             while i < tokens.len() {
                 let tok = tokens[i];
@@ -971,11 +973,12 @@ pub async fn start_download(
                     Err(_) => continue,
                 };
 
-                let inactivity_limit = if is_postprocessing_watchdog.load(std::sync::atomic::Ordering::SeqCst) {
-                    300 // 5 minutes during muxing / audio conversion / post-processing
-                } else {
-                    90  // 90 seconds during network downloading
-                };
+                let inactivity_limit =
+                    if is_postprocessing_watchdog.load(std::sync::atomic::Ordering::SeqCst) {
+                        300 // 5 minutes during muxing / audio conversion / post-processing
+                    } else {
+                        90 // 90 seconds during network downloading
+                    };
 
                 if since_last >= inactivity_limit {
                     eprintln!(
@@ -1074,8 +1077,12 @@ pub async fn start_download(
                             let line = String::from_utf8_lossy(&line_buf).trim().to_string();
                             line_buf.clear();
                             if !line.is_empty() {
-                                if line.contains("Postprocessing") || line.contains("ExtractAudio") || line.contains("Merger") {
-                                    is_postprocessing_stderr.store(true, std::sync::atomic::Ordering::SeqCst);
+                                if line.contains("Postprocessing")
+                                    || line.contains("ExtractAudio")
+                                    || line.contains("Merger")
+                                {
+                                    is_postprocessing_stderr
+                                        .store(true, std::sync::atomic::Ordering::SeqCst);
                                 }
                                 let mut logs = error_logs_clone.lock().unwrap();
                                 logs.push(line);
@@ -1135,7 +1142,11 @@ pub async fn start_download(
                 let line = String::from_utf8_lossy(&buf).trim_end().to_string();
                 buf.clear();
 
-                if line.contains("Merging formats into") || line.contains("Postprocessing") || line.contains("[ExtractAudio]") || line.contains("[Merger]") {
+                if line.contains("Merging formats into")
+                    || line.contains("Postprocessing")
+                    || line.contains("[ExtractAudio]")
+                    || line.contains("[Merger]")
+                {
                     is_postprocessing_stdout.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
 
@@ -1209,10 +1220,26 @@ pub async fn start_download(
                             None
                         };
 
-                        let vcodec = parts.iter().find(|p| p.starts_with("vcodec:")).map(|p| &p[7..]).unwrap_or("");
-                        let acodec = parts.iter().find(|p| p.starts_with("acodec:")).map(|p| &p[7..]).unwrap_or("");
-                        let format_info = parts.iter().find(|p| p.starts_with("format:")).map(|p| &p[7..]).unwrap_or("");
-                        let ext_info = parts.iter().find(|p| p.starts_with("ext:")).map(|p| &p[4..]).unwrap_or("");
+                        let vcodec = parts
+                            .iter()
+                            .find(|p| p.starts_with("vcodec:"))
+                            .map(|p| &p[7..])
+                            .unwrap_or("");
+                        let acodec = parts
+                            .iter()
+                            .find(|p| p.starts_with("acodec:"))
+                            .map(|p| &p[7..])
+                            .unwrap_or("");
+                        let format_info = parts
+                            .iter()
+                            .find(|p| p.starts_with("format:"))
+                            .map(|p| &p[7..])
+                            .unwrap_or("");
+                        let ext_info = parts
+                            .iter()
+                            .find(|p| p.starts_with("ext:"))
+                            .map(|p| &p[4..])
+                            .unwrap_or("");
 
                         // Filter out auxiliary downloads (subtitles, thumbnails) so their 100% completion does not jump the progress bar
                         let is_auxiliary = format_info == "NA"
@@ -1229,13 +1256,18 @@ pub async fn start_download(
                         }
 
                         // Stream type detection:
-                        let is_video_stream = vcodec != "none" && vcodec != "NA" && !vcodec.is_empty();
-                        let is_audio_stream = (vcodec == "none" || vcodec.is_empty()) && acodec != "none" && acodec != "NA" && !acodec.is_empty();
+                        let is_video_stream =
+                            vcodec != "none" && vcodec != "NA" && !vcodec.is_empty();
+                        let is_audio_stream = (vcodec == "none" || vcodec.is_empty())
+                            && acodec != "none"
+                            && acodec != "NA"
+                            && !acodec.is_empty();
 
                         // Multi-stream DASH smooth scaling:
                         // Tracks multi-stream downloads (e.g. YouTube DASH video+audio = 2, TikTok single = 1).
                         // Video stream is scaled to 0..88%, audio stream to 88..99%, avoiding premature 99% jumps.
-                        let is_multi = is_multi_stream || detected_stream_count.map(|c| c > 1).unwrap_or(false);
+                        let is_multi = is_multi_stream
+                            || detected_stream_count.map(|c| c > 1).unwrap_or(false);
                         let percent: f32 = if is_multi {
                             if is_video_stream {
                                 (raw_percent * 0.88).min(88.0)
@@ -1250,13 +1282,23 @@ pub async fn start_download(
                             raw_percent.min(99.0)
                         };
 
-                        let eta = if raw_eta != "NA" && !raw_eta.is_empty() && raw_eta.to_lowercase() != "none" && raw_eta != "--" {
+                        let eta = if raw_eta != "NA"
+                            && !raw_eta.is_empty()
+                            && raw_eta.to_lowercase() != "none"
+                            && raw_eta != "--"
+                        {
                             raw_eta
                         } else if percent > 1.0 {
                             let elapsed = download_start_time.elapsed().as_secs_f32();
-                            let remaining_secs = ((elapsed * (100.0 - percent)) / percent).round() as u64;
+                            let remaining_secs =
+                                ((elapsed * (100.0 - percent)) / percent).round() as u64;
                             if remaining_secs > 3600 {
-                                format!("{:02}:{:02}:{:02}", remaining_secs / 3600, (remaining_secs % 3600) / 60, remaining_secs % 60)
+                                format!(
+                                    "{:02}:{:02}:{:02}",
+                                    remaining_secs / 3600,
+                                    (remaining_secs % 3600) / 60,
+                                    remaining_secs % 60
+                                )
                             } else {
                                 format!("{:02}:{:02}", remaining_secs / 60, remaining_secs % 60)
                             }
@@ -1267,7 +1309,8 @@ pub async fn start_download(
                         let status = DownloadStatus::Downloading;
 
                         let now = std::time::Instant::now();
-                        let should_emit_ipc = now.duration_since(last_ipc_emit) >= IPC_EMIT_INTERVAL
+                        let should_emit_ipc = now.duration_since(last_ipc_emit)
+                            >= IPC_EMIT_INTERVAL
                             || (percent - last_ipc_percent).abs() >= 1.0
                             || percent >= 99.0;
 
@@ -1428,7 +1471,11 @@ pub async fn start_download(
                     if p.is_file() {
                         let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
                         let is_temp_ext = fname.ends_with(".part") || fname.ends_with(".ytdl");
-                        if is_temp_ext && (fname.contains(&id_pattern) || (!video_id_for_cleanup.is_empty() && fname.contains(&video_id_for_cleanup))) {
+                        if is_temp_ext
+                            && (fname.contains(&id_pattern)
+                                || (!video_id_for_cleanup.is_empty()
+                                    && fname.contains(&video_id_for_cleanup)))
+                        {
                             let _ = std::fs::remove_file(&p);
                         }
                     }

@@ -1,34 +1,34 @@
 # Devizee Feature Checklist
 
-- [ ] F01: Dashboard Stream Receiver & Analyzer
-- [ ] F02: Dismiss Hero Card
-- [ ] F03: Precision Visual Range Trimmer
-- [ ] F04: Subtitle Harvester
-- [ ] F05: Scheduled Download Modal
-- [ ] F06: Download Queue & Parallel Semaphore
-- [ ] F07: Real-Time Progress, Speed & ETA Display
-- [ ] F08: Task Lifecycle Control (Pause / Resume / Cancel)
-- [ ] F09: Global Queue Toolbar (All vs Selected)
-- [ ] F10: Batch URL & Plaintext Importer
-- [ ] F11: Playlist & Channel Explorer
-- [ ] F12: Expired Token Recovery ("Refresh URL")
-- [ ] F13: Multimedia Hub & Offline Player
-- [ ] F14: 8-Band Web Audio Parametric Equalizer
-- [ ] F15: Waveform Visualizer & Audio Routing
-- [ ] F16: Theatre Mode
-- [ ] F17: Application Settings Manager
-- [ ] F18: 4-Theme Styling Engine
-- [ ] F19: Developer Announcements Drawer
-- [ ] F20: 1-Click yt-dlp Engine Updater
-- [ ] F21: Win32 Job Object Process Isolation
-- [ ] F22: Floating Grabber Action Pill (Extension)
-- [ ] F23: Interactive Media & Link Sniffer (Extension)
-- [ ] F24: Batch Link Collector (Radar Mode, Extension)
-- [ ] F25: "Now Playing" Media Radar (Extension)
-- [ ] F26: Fullscreen Auto-Hide (Extension)
-- [ ] F27: Loopback HTTP Bridge Server
-- [ ] F28: Token Handshake & Origin Security
-- [ ] F29: Custom URI Protocol (`devizee://`)
-- [ ] F30: Smart Pre-Flight Check & Browser Fallback
-- [ ] F31: Universal NLE Formatter (H.264 + AAC MP4)
-- [ ] F32: Orphan Temp Part File Auto-Purge
+- [X] F01: Dashboard Stream Receiver & Analyzer
+- [X] F02: Dismiss Hero Card
+- [X] F03: Precision Visual Range Trimmer
+- [X] F04: Subtitle Harvester
+- [X] F05: Scheduled Download Modal
+- [X] F06: Download Queue & Parallel Semaphore
+- [X] F07: Real-Time Progress, Speed & ETA Display
+- [X] F08: Task Lifecycle Control (Pause / Resume / Cancel)
+- [X] F09: Global Queue Toolbar (All vs Selected)
+- [X] F10: Batch URL & Plaintext Importer
+- [X] F11: Playlist & Channel Explorer
+- [X] F12: Expired Token Recovery ("Refresh URL")
+- [X] F13: Multimedia Hub & Offline Player
+- [X] F14: 8-Band Web Audio Parametric Equalizer
+- [X] F15: Waveform Visualizer & Audio Routing
+- [X] F16: Theatre Mode
+- [X] F17: Application Settings Manager
+- [X] F18: 4-Theme Styling Engine
+- [X] F19: Developer Announcements Drawer
+- [X] F20: 1-Click yt-dlp Engine Updater
+- [X] F21: Win32 Job Object Process Isolation
+- [X] F22: Floating Grabber Action Pill (Extension)
+- [X] F23: Interactive Media & Link Sniffer (Extension)
+- [X] F24: Batch Link Collector (Radar Mode, Extension)
+- [X] F25: "Now Playing" Media Radar (Extension)
+- [X] F26: Fullscreen Auto-Hide (Extension)
+- [X] F27: Loopback HTTP Bridge Server
+- [X] F28: Token Handshake & Origin Security
+- [X] F29: Custom URI Protocol (`devizee://`)
+- [X] F30: Smart Pre-Flight Check & Browser Fallback
+- [X] F31: Universal NLE Formatter (H.264 + AAC MP4)
+- [X] F32: Orphan Temp Part File Auto-Purge

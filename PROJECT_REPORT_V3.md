@@ -34,7 +34,7 @@
 │   • "Now Playing" Radar with animated audio/video playback detection   │
 │   • Smart Download Interception (Pre-flight check with browser fallback)│
 └───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Local Loopback HTTP (127.0.0.1:45454)
+                                    │ Local Loopback HTTP (127.0.0.1:42421)
                                     │ Authenticated Token Handshake
                                     │ Custom URI Protocol (devizee://)
 ┌───────────────────────────────────▼────────────────────────────────────┐
@@ -121,7 +121,7 @@
 ---
 
 ### 3.5 Smart Desktop Pre-Flight & Automatic Browser Fallback
-* When intercepting browser downloads exceeding 10 MB, `background.js` performs an asynchronous health check against `http://127.0.0.1:45454/status`.
+* When intercepting browser downloads exceeding 10 MB, `background.js` performs an asynchronous health check against `http://127.0.0.1:42421/status`.
 * If Devizee Desktop is not running, the download is **not cancelled**—it proceeds normally through the browser's native download manager, and an unobtrusive notification informs the user:
   > *"Devizee Desktop is closed. Download proceeding in browser automatically."*
 
@@ -203,7 +203,7 @@
 > *"Say goodbye to sketchy downloader websites loaded with fake buttons and malware traps. Devizee is completely free, open-source, and lives on your computer. Download high-resolution videos, extract MP3s, and grab foreign subtitles with a single click."*
 
 ### 6.3 Privacy Advocates & Audiophiles
-> *"Devizee makes zero external network calls. All extension relays operate strictly over local loopback (`127.0.0.1`). Enjoy your offline library in the built-in player with an 8-band hardware-accelerated equalizer, real-time waveform visualizer, and custom sound profiles."*
+> *"Devizee is completely tracker-free and telemetry-free. All extension relays operate strictly over local loopback (`127.0.0.1:42421`). Enjoy your offline library in the built-in player with an 8-band hardware-accelerated equalizer, real-time waveform visualizer, and custom sound profiles."*
 
 ---
 
@@ -225,7 +225,7 @@
    npm run tauri dev
    ```
 2. The application will compile the Rust backend and launch the React 19 interface.
-3. Downloads initiated from the browser extension will be caught immediately by the local listener on `127.0.0.1:45454`.
+3. Downloads initiated from the browser extension will be caught immediately by the local listener on `127.0.0.1:42421`.
 
 ---
 
