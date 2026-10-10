@@ -293,7 +293,7 @@ export const HistoryItem = React.memo(function HistoryItem({
                         {/* F-13: Refresh URL — only for expired tokens / network drops */}
                         {record.status === "error"
                             && onRefreshUrl
-                            && (record.error_code === "unavailable" || record.error_code === "network") && (
+                            && (record.error_code === "unavailable" || record.error_code === "network" || record.error_code === "network_timeout") && (
                                 <button
                                     type="button"
                                     onClick={(e) => {

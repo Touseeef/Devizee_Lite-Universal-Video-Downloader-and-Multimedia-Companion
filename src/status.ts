@@ -19,6 +19,7 @@ export type TaskStatus =
 
 export type ErrorCode =
   | "network"
+  | "network_timeout"
   | "auth_required"
   | "cookie_locked"
   | "engine_update_required"
@@ -125,10 +126,11 @@ export const STATUS_DISPLAY: Record<TaskStatus, StatusDisplay> = {
 
 export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   network: "Network connection error. Check your internet connection and try again.",
-  auth_required: "This video needs a login or session cookies (Settings > Use Browser Session).",
+  network_timeout: "Network timeout. Please check your internet connection and try again.",
+  auth_required: "This video requires you to be signed in. Go to Settings > Accounts to Sign In.",
   cookie_locked: "Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session'.",
   engine_update_required: "Update extraction engine in Settings to support latest video platform changes.",
-  age_restricted: "This video is age-restricted. Sign-in cookies are required in Settings.",
+  age_restricted: "This video requires you to be signed in. Go to Settings > Accounts to Sign In.",
   unavailable: "This video is private, deleted, or unavailable.",
   disk_full: "Not enough disk space to complete this download.",
   verification_failed: "The downloaded file stream failed an integrity check. Try again.",

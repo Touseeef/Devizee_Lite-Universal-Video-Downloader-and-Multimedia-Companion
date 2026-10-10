@@ -23,19 +23,19 @@ export const PRIMARY_BATCH_PRESETS: { id: string; label: string; format: FormatO
         id: "4k",
         label: "4K Video",
         isAudio: false,
-        format: { format_id: "bestvideo[height<=2160]+bestaudio/best", label: "4K (Ultra HD)", ext: "mp4", is_audio_only: false, resolution: "3840x2160", filesize_approx: null },
+        format: { format_id: "bestvideo[height<=2160]+bestaudio/bestvideo[width<=2160]+bestaudio/best[height<=2160]/best[width<=2160]/best", label: "4K (Ultra HD)", ext: "mp4", is_audio_only: false, resolution: "3840x2160", filesize_approx: null },
     },
     {
         id: "1080p",
         label: "1080p Video",
         isAudio: false,
-        format: { format_id: "bestvideo[height<=1080]+bestaudio/best", label: "1080p (Full HD)", ext: "mp4", is_audio_only: false, resolution: "1920x1080", filesize_approx: null },
+        format: { format_id: "bestvideo[height<=1080]+bestaudio/bestvideo[width<=1080]+bestaudio/best[height<=1080]/best[width<=1080]/best", label: "1080p (Full HD)", ext: "mp4", is_audio_only: false, resolution: "1920x1080", filesize_approx: null },
     },
     {
         id: "720p",
         label: "720p Video",
         isAudio: false,
-        format: { format_id: "bestvideo[height<=720]+bestaudio/best", label: "720p (HD)", ext: "mp4", is_audio_only: false, resolution: "1280x720", filesize_approx: null },
+        format: { format_id: "bestvideo[height<=720]+bestaudio/bestvideo[width<=720]+bestaudio/best[height<=720]/best[width<=720]/best", label: "720p (HD)", ext: "mp4", is_audio_only: false, resolution: "1280x720", filesize_approx: null },
     },
     {
         id: "mp3_320",
@@ -56,19 +56,19 @@ export const MORE_BATCH_VIDEO_PRESETS: { id: string; label: string; format: Form
         id: "1440p",
         label: "2K Video (1440p)",
         isAudio: false,
-        format: { format_id: "bestvideo[height<=1440]+bestaudio/best", label: "2K (1440p QHD)", ext: "mp4", is_audio_only: false, resolution: "2560x1440", filesize_approx: null },
+        format: { format_id: "bestvideo[height<=1440]+bestaudio/bestvideo[width<=1440]+bestaudio/best[height<=1440]/best[width<=1440]/best", label: "2K (1440p QHD)", ext: "mp4", is_audio_only: false, resolution: "2560x1440", filesize_approx: null },
     },
     {
         id: "480p",
         label: "480p Video",
         isAudio: false,
-        format: { format_id: "bestvideo[height<=480]+bestaudio/best", label: "480p (SD)", ext: "mp4", is_audio_only: false, resolution: "854x480", filesize_approx: null },
+        format: { format_id: "bestvideo[height<=480]+bestaudio/bestvideo[width<=480]+bestaudio/best[height<=480]/best[width<=480]/best", label: "480p (SD)", ext: "mp4", is_audio_only: false, resolution: "854x480", filesize_approx: null },
     },
     {
         id: "360p",
         label: "360p Video",
         isAudio: false,
-        format: { format_id: "bestvideo[height<=360]+bestaudio/best", label: "360p (Low)", ext: "mp4", is_audio_only: false, resolution: "640x360", filesize_approx: null },
+        format: { format_id: "bestvideo[height<=360]+bestaudio/bestvideo[width<=360]+bestaudio/best[height<=360]/best[width<=360]/best", label: "360p (Low)", ext: "mp4", is_audio_only: false, resolution: "640x360", filesize_approx: null },
     },
 ];
 

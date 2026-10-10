@@ -138,7 +138,7 @@ export default function App() {
   // as "unavailable" or "network". Retry silently before showing an error.
   const AUTO_RETRY_MAX = 2;
   const AUTO_RETRY_DELAY_MS = 2000;      // base delay; actual = base * 2^attempt
-  const TRANSIENT_ERROR_CODES = new Set(["network", "unavailable"]);
+  const TRANSIENT_ERROR_CODES = new Set(["network", "network_timeout", "unavailable", "unknown", "spawn_failed"]);
   const retryAttemptsRef = useRef<Map<string, number>>(new Map());
   const historyRef = useRef<DownloadRecord[]>([]);
   const handleRetryDownloadRef = useRef<((rec: DownloadRecord) => void) | null>(null);
@@ -255,6 +255,7 @@ export default function App() {
   // In-Line Audio Preview & Scrubbing State
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const previewingIdRef = useRef<string | null>(null);
   const [isAudioElementPlaying, setisAudioElementPlaying] = useState(false);
   const [isLoadingAudioId, setIsLoadingAudioId] = useState<string | null>(null);
   const [previewTime, setPreviewTime] = useState(0);
@@ -519,6 +520,7 @@ export default function App() {
       subtitleLanguages: "en.*,en",
       subtitlesInSubfolder: true,
       allowInsecureSSL: false,
+      cookiesFromBrowser: "none",
     };
   });
 
@@ -1592,9 +1594,12 @@ function detectAudioMime(arr: Uint8Array): string {
     }
 
     audioRef.current.pause();
+    audioRef.current.removeAttribute("src");
+    audioRef.current.load();
     setActiveAudioPlaying(null); // Fix: Clear Audio Hub state
     setPlaySource(playlistInfo ? "livePlaylist" : "none");
     setPreviewingId(songId);
+    previewingIdRef.current = songId;
     setisAudioElementPlaying(false);
     setPreviewTime(0);
     transitionPlayback({ type: "audio", id: songId, state: "playing" });
@@ -1608,14 +1613,19 @@ function detectAudioMime(arr: Uint8Array): string {
     if (!forceRefresh && audioStreamCache.current.has(songId)) {
       const cachedUrl = audioStreamCache.current.get(songId)!;
       audioRef.current.src = cachedUrl;
+      audioRef.current.load();
       audioRef.current.play()
         .then(() => {
-          setisAudioElementPlaying(true);
-          setIsLoadingAudioId(null);
+          if (previewingIdRef.current === songId) {
+            setisAudioElementPlaying(true);
+            setIsLoadingAudioId(null);
+          }
         })
         .catch((err) => {
           console.error("Playback error:", err);
-          setIsLoadingAudioId(null);
+          if (previewingIdRef.current === songId) {
+            setIsLoadingAudioId(null);
+          }
         });
       return;
     }
@@ -1624,6 +1634,9 @@ function detectAudioMime(arr: Uint8Array): string {
 
     try {
       const bytes: number[] = await invoke("fetch_audio_bytes", { url: cleanUrl });
+      if (previewingIdRef.current !== songId) {
+        return;
+      }
       // Guard: if backend returned a tiny payload, it's almost certainly an HTTP
       // error page (403, 404, etc.) wrapped as bytes, not real audio.
       if (!bytes || bytes.length < 4096) {
@@ -1636,7 +1649,7 @@ function detectAudioMime(arr: Uint8Array): string {
       const blob = new Blob([u8], { type: mime });
       const blobUrl = URL.createObjectURL(blob);
       cacheAudioBlobUrl(songId, blobUrl);
-      if (audioRef.current) {
+      if (audioRef.current && previewingIdRef.current === songId) {
         audioRef.current.src = blobUrl;
         audioRef.current.load();
         await audioRef.current.play();
@@ -1644,10 +1657,15 @@ function detectAudioMime(arr: Uint8Array): string {
       }
     } catch (err) {
       console.error("Audio stream error:", err);
-      setPreviewingId(null);
-      transitionPlayback({ type: "none" });
+      if (previewingIdRef.current === songId) {
+        setPreviewingId(null);
+        previewingIdRef.current = null;
+        transitionPlayback({ type: "none" });
+      }
     } finally {
-      setIsLoadingAudioId(null);
+      if (previewingIdRef.current === songId) {
+        setIsLoadingAudioId(null);
+      }
     }
   };
 
@@ -1899,7 +1917,7 @@ function detectAudioMime(arr: Uint8Array): string {
     setIsVideoLoading(false);
     setIsFetching(true);
 
-    const effectiveBrowser = browserOverride || (settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null);
+    const effectiveBrowser = browserOverride || (settings.cookiesFromBrowser && settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null);
 
     const listMatch = clean.match(/[?&]list=([^&]+)/);
     const listId = listMatch ? listMatch[1] : null;
@@ -1996,13 +2014,15 @@ function detectAudioMime(arr: Uint8Array): string {
       const lower = errStr.toLowerCase();
       if (errStr.includes("DRM_PROTECTED")) {
         setFetchError("DRM_PROTECTED: This media or streaming platform uses hardware-level DRM encryption (Widevine / PlayReady). Devizee complies with copyright standards and cannot download from subscription streaming services.");
-      } else if (errStr.startsWith("AUTH_REQUIRED:") || errStr.includes("AUTH_REQUIRED") || lower.includes("sign in to confirm") || lower.includes("login required") || lower.includes("requires login") || lower.includes("private video")) {
-        setFetchError(errStr.startsWith("AUTH_REQUIRED:") ? errStr : `AUTH_REQUIRED: ${errStr}`);
+      } else if (errStr.startsWith("AUTH_REQUIRED:") || errStr.includes("AUTH_REQUIRED") || lower.includes("sign in to confirm") || lower.includes("login required") || lower.includes("requires login") || lower.includes("private video") || lower.includes("account login required")) {
+        setFetchError("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts to Sign In.");
       } else if (lower.includes("unable to extract") || lower.includes("update extraction engine") || lower.includes("nsig extraction") || lower.includes("js player")) {
         setFetchError("Update extraction engine: video platform format changed. Please update the engine in Settings.");
       } else if (lower.includes("no space") || lower.includes("disk full")) {
         setFetchError("Not enough disk space on the selected storage drive.");
-      } else if (lower.includes("network") || lower.includes("timed out") || lower.includes("errno 11001")) {
+      } else if (lower.includes("timed out") || lower.includes("timeout") || lower.includes("socket timeout") || lower.includes("read timeout") || lower.includes("connection timed out")) {
+        setFetchError("Network timeout. Please check your internet connection and try again.");
+      } else if (lower.includes("network") || lower.includes("errno 11001")) {
         setFetchError("Network connection error. Check your internet connection and try again.");
       } else {
         const cleanMsg = errStr.split("\n")[0].replace(/^ERROR:\s*/i, "").trim();
@@ -2258,11 +2278,16 @@ function detectAudioMime(arr: Uint8Array): string {
     // 4. Create task ID and new record
     const taskId = `${info.id}-${Date.now()}`;
 
+    const targetBaseDir = customFolder || settings.saveFolder;
+    const targetVideoDir = customFolder ? customFolder : (settings.videoFolder || null);
+    const targetAudioDir = customFolder ? customFolder : (settings.audioFolder || null);
+    const effectiveFolder = customFolder || (isAudio ? targetAudioDir : targetVideoDir) || targetBaseDir;
+
     const newRecord: DownloadRecord = {
       id: taskId,
       url: info.url,
       title: info.title,
-      file_path: null,
+      file_path: effectiveFolder ? `${effectiveFolder}/` : null,
       status: "starting",
       percent: 0,
       format: displayFormat,
@@ -2289,10 +2314,6 @@ function detectAudioMime(arr: Uint8Array): string {
     const proxyArg = settings.proxyEnabled && settings.proxyHost
       ? `${settings.proxyProtocol}://${settings.proxyHost}:${settings.proxyPort}`
       : null;
-
-    const targetBaseDir = customFolder || settings.saveFolder;
-    const targetVideoDir = customFolder ? customFolder : (settings.videoFolder || null);
-    const targetAudioDir = customFolder ? customFolder : (settings.audioFolder || null);
 
     try {
       // W3-2: pass an estimated size so backend can pre-flight disk space
@@ -2332,7 +2353,7 @@ function detectAudioMime(arr: Uint8Array): string {
         subtitlesInSubfolder: settings.subtitlesInSubfolder ?? true,
         subtitlesDir: settings.subtitlesFolder || null,
         allowInsecureSsl: settings.allowInsecureSSL || false,
-        cookiesFromBrowser: settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null,
+        cookiesFromBrowser: (settings.cookiesFromBrowser && settings.cookiesFromBrowser !== "none") ? settings.cookiesFromBrowser : null,
       });
     } catch (e: any) {
       console.error("Start download failed:", e);
@@ -2433,7 +2454,7 @@ function detectAudioMime(arr: Uint8Array): string {
         subtitlesInSubfolder: settings.subtitlesInSubfolder ?? true,
         subtitlesDir: settings.subtitlesFolder || null,
         allowInsecureSsl: settings.allowInsecureSSL || false,
-        cookiesFromBrowser: settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null,
+        cookiesFromBrowser: (settings.cookiesFromBrowser && settings.cookiesFromBrowser !== "none") ? settings.cookiesFromBrowser : null,
       });
     } catch (e: any) {
       console.error("Retry download failed:", e);
@@ -2449,12 +2470,12 @@ function detectAudioMime(arr: Uint8Array): string {
   // W2-10: Single source of truth for preset → yt-dlp format mapping
   const presetToFormat = (presetId: string): { formatId: string; ext: string; isAudio: boolean; label: string } => {
     const map: Record<string, { formatId: string; ext: string; isAudio: boolean; label: string }> = {
-      "4k": { formatId: "bestvideo[height<=2160]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best", ext: "mp4", isAudio: false, label: "4K Video (MP4)" },
-      "1440p": { formatId: "bestvideo[height<=1440]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best", ext: "mp4", isAudio: false, label: "1440p Video (MP4)" },
-      "1080p": { formatId: "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best", ext: "mp4", isAudio: false, label: "1080p Video (MP4)" },
-      "720p": { formatId: "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best", ext: "mp4", isAudio: false, label: "720p Video (MP4)" },
-      "480p": { formatId: "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best", ext: "mp4", isAudio: false, label: "480p Video (MP4)" },
-      "360p": { formatId: "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best", ext: "mp4", isAudio: false, label: "360p Video (MP4)" },
+      "4k": { formatId: "bestvideo[height<=2160]+bestaudio/bestvideo[width<=2160]+bestaudio/best[height<=2160]/best[width<=2160]/best", ext: "mp4", isAudio: false, label: "4K Video (MP4)" },
+      "1440p": { formatId: "bestvideo[height<=1440]+bestaudio/bestvideo[width<=1440]+bestaudio/best[height<=1440]/best[width<=1440]/best", ext: "mp4", isAudio: false, label: "1440p Video (MP4)" },
+      "1080p": { formatId: "bestvideo[height<=1080]+bestaudio/bestvideo[width<=1080]+bestaudio/best[height<=1080]/best[width<=1080]/best", ext: "mp4", isAudio: false, label: "1080p Video (MP4)" },
+      "720p": { formatId: "bestvideo[height<=720]+bestaudio/bestvideo[width<=720]+bestaudio/best[height<=720]/best[width<=720]/best", ext: "mp4", isAudio: false, label: "720p Video (MP4)" },
+      "480p": { formatId: "bestvideo[height<=480]+bestaudio/bestvideo[width<=480]+bestaudio/best[height<=480]/best[width<=480]/best", ext: "mp4", isAudio: false, label: "480p Video (MP4)" },
+      "360p": { formatId: "bestvideo[height<=360]+bestaudio/bestvideo[width<=360]+bestaudio/best[height<=360]/best[width<=360]/best", ext: "mp4", isAudio: false, label: "360p Video (MP4)" },
       "mp3": { formatId: "bestaudio/best", ext: "mp3", isAudio: true, label: "MP3 Audio (320 kbps)" },
       "m4a": { formatId: "bestaudio/best", ext: "m4a", isAudio: true, label: "M4A Audio (AAC)" },
       "flac": { formatId: "bestaudio/best", ext: "flac", isAudio: true, label: "FLAC Audio (Lossless)" },
@@ -2577,7 +2598,7 @@ function detectAudioMime(arr: Uint8Array): string {
 
     for (const { entry, preset } of items) {
       const f = presetToFormat(preset);
-      await handleStartDownload(f.formatId, f.ext, f.isAudio, entry, f.label);
+      await handleStartDownload(f.formatId, f.ext, f.isAudio, entry, f.label, "keep_both");
     }
   };
   const handleRemoveHistory = async (id: string) => {

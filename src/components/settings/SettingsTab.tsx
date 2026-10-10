@@ -8,6 +8,7 @@ import {
     ExternalLink,
     FastForward,
     Globe,
+    KeyRound,
     Loader2,
     RefreshCw,
     Shield,
@@ -34,6 +35,7 @@ type SettingsTabId =
     | "downloads"
     | "connection"
     | "equalizer"
+    | "accounts"
     | "advanced"
     | "about";
 
@@ -291,6 +293,7 @@ export function SettingsTab({
         { id: "downloads", label: "Downloads & Folders", icon: Download },
         { id: "connection", label: "Connection & Limits", icon: FastForward },
         { id: "equalizer", label: "Sound & Equalizer", icon: Volume2 },
+        { id: "accounts", label: "Accounts", icon: KeyRound },
         { id: "advanced", label: "Advanced & Engine", icon: Cpu },
         { id: "about", label: "About & Roadmap", icon: Shield },
     ];
@@ -303,6 +306,7 @@ export function SettingsTab({
         const handleNav = (e: any) => {
             const sec = e.detail?.section;
             if (sec === "equalizer" || sec === "audio") setActiveSection("equalizer");
+            else if (sec === "accounts") setActiveSection("accounts");
             else if (sec) setActiveSection(sec);
         };
         window.addEventListener("devizee-navigate-settings", handleNav);
@@ -1139,6 +1143,50 @@ export function SettingsTab({
                             </div>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* TAB: ACCOUNTS & AUTHENTICATION */}
+            {activeSection === "accounts" && (
+                <div className="space-y-6 animate-in fade-in duration-fast">
+                    <SettingsSection title="Accounts & Browser Session" icon={<KeyRound size={16} />}>
+                        <div className="p-3.5 bg-surface-2/60 rounded-xl border border-border-subtle text-caption text-secondary space-y-1.5">
+                            <p className="font-semibold text-primary">Public Videos vs. Authenticated Media</p>
+                            <p>
+                                By default, Devizee downloads all public videos with zero cookies, no tracking, and zero account dependencies.
+                            </p>
+                            <p>
+                                If a video requires sign-in (such as YouTube age-gating, private links, or Instagram/TikTok accounts),
+                                select your logged-in browser below. Devizee will access your session cookies on-demand for that platform.
+                            </p>
+                        </div>
+
+                        <SettingRow
+                            title="Browser Session for Accounts & Age Verification"
+                            desc="Select the browser where you are logged into YouTube, Instagram, TikTok, or Twitter/X. Leave Disabled for public videos."
+                        >
+                            <select
+                                value={settings.cookiesFromBrowser || "none"}
+                                onChange={(e) => updateSetting("cookiesFromBrowser", e.target.value)}
+                                className="bg-surface-2 border border-border-subtle rounded-md px-3 py-1.5 text-caption font-semibold outline-none text-primary cursor-pointer"
+                            >
+                                <option value="none">Disabled / Public Only (Default)</option>
+                                <option value="chrome">Google Chrome</option>
+                                <option value="edge">Microsoft Edge</option>
+                                <option value="firefox">Mozilla Firefox</option>
+                                <option value="brave">Brave Browser</option>
+                                <option value="opera">Opera</option>
+                                <option value="vivaldi">Vivaldi</option>
+                            </select>
+                        </SettingRow>
+
+                        <div className="p-3 rounded-lg bg-surface-2/40 border border-border-subtle text-[11px] text-tertiary">
+                            <p className="font-semibold text-secondary">Tip for Windows Chrome users:</p>
+                            <p>
+                                Chrome on Windows locks its cookie database when open. If a download prompts for sign-in while Chrome is active, using Microsoft Edge or Firefox avoids database locking.
+                            </p>
+                        </div>
+                    </SettingsSection>
                 </div>
             )}
 

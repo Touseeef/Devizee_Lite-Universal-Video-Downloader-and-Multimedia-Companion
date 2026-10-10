@@ -51,6 +51,10 @@ pub(crate) fn categorize_error(stderr: &str) -> &'static str {
         || lower.contains("sign in to confirm your age")
         || lower.contains("age-restricted")
         || lower.contains("login required")
+        || lower.contains("requires login")
+        || lower.contains("account login required")
+        || lower.contains("private video")
+        || lower.contains("this video is private")
     {
         "auth_required"
     } else if lower.contains("unable to extract")
@@ -67,7 +71,6 @@ pub(crate) fn categorize_error(stderr: &str) -> &'static str {
         || lower.contains("video is unavailable")
         || lower.contains("unavailable")
         || lower.contains("this video has been removed")
-        || lower.contains("private video")
         || lower.contains("copyright claim")
         || lower.contains("not available in your country")
         || lower.contains("requested format is not available")
@@ -75,10 +78,16 @@ pub(crate) fn categorize_error(stderr: &str) -> &'static str {
         || lower.contains("http error 403")
     {
         "unavailable"
+    } else if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("socket timeout")
+        || lower.contains("read timeout")
+        || lower.contains("connection timed out")
+    {
+        "network_timeout"
     } else if lower.contains("network is unreachable")
         || lower.contains("connection refused")
         || lower.contains("connection reset")
-        || lower.contains("timed out")
         || lower.contains("unable to download webpage")
         || lower.contains("temporary failure in name resolution")
         || lower.contains("getaddrinfo failed")
@@ -98,9 +107,10 @@ pub(crate) fn friendly_user_error(error_code: &str) -> &'static str {
     match error_code {
         "disk_full" => "Not enough disk space. Please free up space on your drive or select a different download folder.",
         "cookie_locked" => "Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session' in Settings.",
-        "auth_required" => "This video needs a login or age verification. Enable browser session cookies in Settings to download.",
+        "auth_required" => "This video requires you to be signed in. Go to Settings > Accounts to Sign In.",
         "engine_update_required" => "Update extraction engine: video platform format changed. Please update the engine in Settings.",
         "unavailable" => "This video is unavailable, private, or has been removed by the platform.",
+        "network_timeout" => "Network timeout. Please check your internet connection and try again.",
         "network" => "Network connection error. Please check your internet connection and try again.",
         "verification_failed" => "Media file stream integrity verification failed. Please try downloading again.",
         "spawn_failed" => "Failed to start download process. Please restart Devizee.",
@@ -785,10 +795,17 @@ pub async fn start_download(
     }
 
     if old_dir_to_check.is_none() {
-        let home_downloads = app.path().download_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let default_base = home_downloads.join("Devizee");
-        for sub in &["Videos", "Audio"] {
-            let candidate = default_base.join(sub);
+        let mut candidates = Vec::new();
+        if let Ok(home_downloads) = app.path().download_dir() {
+            let default_base = home_downloads.join("Devizee");
+            candidates.push(default_base.join("Videos"));
+            candidates.push(default_base.join("Audio"));
+            candidates.push(home_downloads);
+        }
+        if let Ok(desktop) = app.path().desktop_dir() {
+            candidates.push(desktop);
+        }
+        for candidate in candidates {
             if candidate != download_dir && candidate.exists() {
                 if let Ok(entries) = std::fs::read_dir(&candidate) {
                     let has_match = entries.flatten().any(|e| {
@@ -881,6 +898,8 @@ pub async fn start_download(
                 "--fragment-retries",
                 "10",
                 "--retry-sleep",
+                "2",
+                "--retry-sleep",
                 "fragment:exp=1:20",
                 "--file-access-retries",
                 "5",
@@ -949,7 +968,14 @@ pub async fn start_download(
             } else {
                 format_id.clone()
             };
-            cmd.args(["-f", &sanitized_fmt, "--merge-output-format", &ext]);
+            cmd.args([
+                "-f",
+                &sanitized_fmt,
+                "--merge-output-format",
+                &ext,
+                "--remux-video",
+                &ext,
+            ]);
             if ext == "mp4" {
                 // UNIVERSAL NLE / VIDEO EDITOR STREAM SORT:
                 // Prioritize H.264 video (avc1) and AAC/M4A audio codec streams across all sites.
@@ -1776,6 +1802,21 @@ pub async fn start_download(
             }
             if let Some(ref old) = old_dir_for_thread {
                 cleanup_dirs.push(old.clone());
+            }
+            if let Ok(desktop) = app_clone.path().desktop_dir() {
+                if !cleanup_dirs.contains(&desktop) {
+                    cleanup_dirs.push(desktop);
+                }
+            }
+            if let Ok(downloads) = app_clone.path().download_dir() {
+                let dev_v = downloads.join("Devizee").join("Videos");
+                let dev_a = downloads.join("Devizee").join("Audio");
+                if dev_v.exists() && !cleanup_dirs.contains(&dev_v) {
+                    cleanup_dirs.push(dev_v);
+                }
+                if dev_a.exists() && !cleanup_dirs.contains(&dev_a) {
+                    cleanup_dirs.push(dev_a);
+                }
             }
 
             let id_pattern = format!("[{}]", video_id_for_cleanup);

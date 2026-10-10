@@ -182,7 +182,7 @@ pub fn insert_download(conn: &Connection, record: &DownloadRecord) -> Result<()>
         .unwrap()
         .replace("\"", "");
     conn.execute(
-        "INSERT INTO downloads (id, url, title, file_path, status, percent, format, format_id, date_added, hidden, error_code, error_message)
+        "INSERT OR REPLACE INTO downloads (id, url, title, file_path, status, percent, format, format_id, date_added, hidden, error_code, error_message)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         (
             &record.id,

@@ -220,11 +220,21 @@ pub async fn fetch_video_info(
         let err_lower = cleaned_error.to_lowercase();
         if err_lower.contains("drm protected") {
             return Err("DRM_PROTECTED: This media is protected by Digital Rights Management (DRM) and cannot be downloaded.".to_string());
+        } else if err_lower.contains("timed out")
+            || err_lower.contains("timeout")
+            || err_lower.contains("socket timeout")
+            || err_lower.contains("read timeout")
+            || err_lower.contains("connection timed out")
+        {
+            return Err("Network timeout. Please check your internet connection and try again.".to_string());
         } else if err_lower.contains("sign in to confirm")
             || err_lower.contains("login required")
             || err_lower.contains("requires login")
             || err_lower.contains("private video")
             || err_lower.contains("this video is private")
+            || err_lower.contains("account login required")
+            || err_lower.contains("not a bot")
+            || err_lower.contains("sign in to confirm your age")
             || err_lower.contains("only available to registered users")
             || err_lower.contains("age verification")
             || err_lower.contains("cookies are needed")
@@ -235,7 +245,7 @@ pub async fn fetch_video_info(
                     || url.contains("twitter.com")
                     || url.contains("x.com")))
         {
-            return Err("AUTH_REQUIRED: This video requires an account login, age verification, or session cookies.".to_string());
+            return Err("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts to Sign In.".to_string());
         } else if err_lower.contains("unable to extract")
             || err_lower.contains("nsig extraction")
             || err_lower.contains("extractor error")
@@ -250,7 +260,6 @@ pub async fn fetch_video_info(
         {
             return Err("This video is unavailable, private, or has been removed by the platform.".to_string());
         } else if err_lower.contains("network")
-            || err_lower.contains("timed out")
             || err_lower.contains("errno 11001")
             || err_lower.contains("connection refused")
         {
@@ -564,7 +573,31 @@ pub async fn fetch_playlist_info(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(stderr.to_string());
+        let err_lower = stderr.to_lowercase();
+        if err_lower.contains("timed out")
+            || err_lower.contains("timeout")
+            || err_lower.contains("socket timeout")
+            || err_lower.contains("read timeout")
+            || err_lower.contains("connection timed out")
+        {
+            return Err("Network timeout. Please check your internet connection and try again.".to_string());
+        } else if err_lower.contains("sign in to confirm")
+            || err_lower.contains("login required")
+            || err_lower.contains("requires login")
+            || err_lower.contains("private video")
+            || err_lower.contains("this video is private")
+            || err_lower.contains("account login required")
+            || err_lower.contains("sign in to confirm your age")
+        {
+            return Err("AUTH_REQUIRED: This playlist requires you to be signed in. Go to Settings > Accounts to Sign In.".to_string());
+        }
+        let first_clean_line = stderr
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("Unable to inspect this playlist link. Please check the URL and try again.")
+            .trim_start_matches("ERROR:")
+            .trim();
+        return Err(first_clean_line.to_string());
     }
 
     let json_val: serde_json::Value = serde_json::from_slice(&output.stdout)
@@ -591,7 +624,7 @@ pub async fn fetch_playlist_info(
                 .to_string();
             let entry_url = entry["url"].as_str().unwrap_or("").to_string();
 
-            let final_url = if entry_url.is_empty() && !entry_id.is_empty() {
+            let final_url = if (!entry_url.starts_with("http") || entry_url.is_empty()) && !entry_id.is_empty() {
                 format!("https://www.youtube.com/watch?v={}", entry_id)
             } else {
                 entry_url
