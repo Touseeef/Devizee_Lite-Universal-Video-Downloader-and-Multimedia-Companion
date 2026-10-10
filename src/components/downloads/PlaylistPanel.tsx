@@ -392,10 +392,12 @@ export function PlaylistPanel({
                                 (h) => h.id.startsWith(entry.id) || h.url.includes(entry.id)
                             );
 
+                            const isItemActive = isSelected || isHeroActiveTrack;
+
                             return (
                                 <div
                                     key={entry.id}
-                                    className={`flex flex-col p-2.5 rounded-md transition-all bg-surface-1 shadow-sm border border-border-subtle ${isSelected ? "ring-1 ring-accent border-accent/60" : ""
+                                    className={`flex flex-col p-2.5 rounded-md transition-all bg-surface-1 shadow-sm border border-border-subtle ${isItemActive ? "ring-1 ring-accent border-accent/60 bg-accent/5" : ""
                                         }`}
                                 >
                                     <div className="flex items-center gap-2.5">

@@ -45,7 +45,21 @@ pub fn get_cookie_file_path(site: &str) -> PathBuf {
     } else {
         &sanitized
     };
-    get_cookies_dir().join(format!("{}.txt", key))
+    let direct = get_cookies_dir().join(format!("{}.txt", key));
+    if !direct.exists() {
+        if key == "youtube" {
+            let google_cookie = get_cookies_dir().join("google.txt");
+            if google_cookie.exists() {
+                return google_cookie;
+            }
+        } else if key == "google" {
+            let yt_cookie = get_cookies_dir().join("youtube.txt");
+            if yt_cookie.exists() {
+                return yt_cookie;
+            }
+        }
+    }
+    direct
 }
 
 /// Enforces safe Windows file permissions:
@@ -561,12 +575,15 @@ pub async fn open_in_app_login(
     let site_for_event = site_clone.clone();
     let app_for_event = app_clone.clone();
     win.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { .. } = event {
-            if let Ok(cookies) = win_for_event.cookies() {
-                let _ = write_netscape_cookies(&site_for_event, &cookies);
-                let status = check_session_status(&site_for_event);
-                let _ = app_for_event.emit("auth-session-updated", status);
+        match event {
+            tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
+                if let Ok(cookies) = win_for_event.cookies() {
+                    let _ = write_netscape_cookies(&site_for_event, &cookies);
+                    let status = check_session_status(&site_for_event);
+                    let _ = app_for_event.emit("auth-session-updated", status);
+                }
             }
+            _ => {}
         }
     });
 

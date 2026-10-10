@@ -528,7 +528,7 @@ pub(crate) fn is_intermediate_staging_file(fname: &str, video_id: &str, title_st
         format!("[{}]", video_id)
     };
     let matches_video = !video_id.is_empty() && (fname.contains(video_id) || fname.contains(&id_pattern));
-    let matches_title = !title_stem.is_empty() && title_stem.len() > 3 && fname.contains(title_stem);
+    let matches_title = !title_stem.is_empty() && title_stem.len() >= 3 && fname.contains(title_stem);
     if !matches_video && !matches_title {
         return false;
     }
@@ -876,13 +876,17 @@ pub async fn start_download(
                 Some("Merger:-c:a aac -b:a 192k -movflags +faststart")
             } else if ext == "mov" || ext == "m4a" {
                 Some("Merger:-movflags +faststart")
+            } else if ext == "webm" {
+                // Transcode fallback for WebM containers if non-VP9/Opus streams were selected
+                Some("Merger:-c:v libvpx-vp9 -c:a libopus")
             } else {
-                // Native open web formats (WebM / MKV) do not support QuickTime movflags
+                // Native open web formats (MKV) do not require transcoding
                 None
             };
 
             cmd.env("PYTHONIOENCODING", "utf-8");
             cmd.args([
+                "--windows-filenames",
                 "--encoding",
                 "utf-8",
                 "--newline",
@@ -901,7 +905,7 @@ pub async fn start_download(
                 "--compat-options",
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
-                "youtube:skip=translated_subs,comments",
+                "youtube:player_client=web,default;skip=translated_subs,comments",
                 "--js-runtimes",
                 "node",
                 // W3-8: Network resilience for DASH/HLS multi-fragment downloads.
@@ -984,12 +988,20 @@ pub async fn start_download(
                 || format_id.contains('(')
                 || format_id.contains(' ')
             {
-                "bestvideo+bestaudio/best".to_string()
+                if ext == "webm" {
+                    "bv*[ext=webm]+ba*[ext=webm]/bv*[vcodec^=vp9]+ba*[acodec^=opus]/bestvideo+bestaudio/best".to_string()
+                } else {
+                    "bestvideo+bestaudio/best".to_string()
+                }
             } else if !format_id.contains('/')
                 && !format_id.contains('+')
                 && !format_id.contains("best")
             {
-                format!("{}+bestaudio/best", format_id)
+                if ext == "webm" {
+                    format!("{}+ba*[ext=webm]/ba*[acodec^=opus]/bestaudio/best", format_id)
+                } else {
+                    format!("{}+bestaudio/best", format_id)
+                }
             } else {
                 format_id.clone()
             };
@@ -997,8 +1009,6 @@ pub async fn start_download(
                 "-f",
                 &sanitized_fmt,
                 "--merge-output-format",
-                &ext,
-                "--remux-video",
                 &ext,
             ]);
             if ext == "mp4" {
@@ -1010,6 +1020,8 @@ pub async fn start_download(
                 // NATIVE OPEN WEB STREAM SORT (WebM / VP9 / Opus):
                 // Prioritize native WebM container streams (VP9/AV1 video + Opus audio) with zero transcoding overhead.
                 cmd.args(["-S", "vcodec:vp9,acodec:opus,ext:webm:webm"]);
+            } else {
+                cmd.args(["--remux-video", &ext]);
             }
         }
 
@@ -1792,14 +1804,14 @@ pub async fn start_download(
             false
         };
 
-        if !was_active {
-            return;
-        }
-
         let is_success = match status {
             Ok(s) => s.success(),
             Err(_) => false,
         };
+
+        if !is_success && !was_active {
+            return;
+        }
 
         if is_success {
             if let Some(ref fp) = final_file_path {
@@ -1810,7 +1822,7 @@ pub async fn start_download(
                             if p.is_file() {
                                 if let Some(ext_os) = p.extension() {
                                     let ext_str = ext_os.to_string_lossy();
-                                    if ext_str != "part" && ext_str != "ytdl" {
+                                    if ext_str != "part" && ext_str != "ytdl" && !ext_str.starts_with("temp") {
                                         if let Ok(meta) = p.metadata() {
                                             if let Ok(mtime) = meta.modified() {
                                                 if let Ok(elapsed) = mtime.elapsed() {
@@ -1830,22 +1842,6 @@ pub async fn start_download(
                 }
             }
 
-            // Filename post-processing: sanitize and clean title on disk (Phase 4)
-            if let Some(ref fp) = final_file_path {
-                let p = std::path::Path::new(fp);
-                if let (Some(parent), Some(stem), Some(ext)) = (p.parent(), p.file_stem(), p.extension()) {
-                    let raw_stem = stem.to_string_lossy();
-                    let cleaned_stem = sanitize_clean_stem(&raw_stem);
-                    if cleaned_stem != raw_stem {
-                        let new_filename = format!("{}.{}", cleaned_stem, ext.to_string_lossy());
-                        let new_path = parent.join(&new_filename);
-                        if !new_path.exists() && std::fs::rename(p, &new_path).is_ok() {
-                            final_file_path = Some(new_path.to_string_lossy().to_string());
-                        }
-                    }
-                }
-            }
-
             // Clean up all intermediate staging, multi-stream, and incomplete files associated with this download
             let mut cleanup_dirs: Vec<PathBuf> = vec![download_dir_clone.clone()];
             if let Some(ref tp) = resolved_temp_dir {
@@ -1860,6 +1856,11 @@ pub async fn start_download(
             }
 
             let title_stem = sanitize_clean_stem(&title_clone);
+            let raw_title_stem = if title_clone.len() > 30 {
+                &title_clone[..30]
+            } else {
+                &title_clone
+            };
             for dir in cleanup_dirs {
                 if let Ok(entries) = std::fs::read_dir(&dir) {
                     for entry in entries.flatten() {
@@ -1871,7 +1872,9 @@ pub async fn start_download(
                             if final_file_path.as_deref() == Some(&p_str) {
                                 continue;
                             }
-                            if is_intermediate_staging_file(&fname, &video_id_for_cleanup, &title_stem) {
+                            if is_intermediate_staging_file(&fname, &video_id_for_cleanup, &title_stem)
+                                || is_intermediate_staging_file(&fname, &video_id_for_cleanup, raw_title_stem)
+                            {
                                 let _ = std::fs::remove_file(&p);
                             }
                         }

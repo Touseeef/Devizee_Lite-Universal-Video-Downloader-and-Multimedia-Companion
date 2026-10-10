@@ -365,8 +365,49 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Cargo Check (`src-tauri`)**: Passed (Code 0).
 - **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
 - **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors).
+---
+
+# Pre-Release Sprint (Part 4: Resume Download Duplication Fix, WebM Transcoding Mux, Age-Restricted YouTube Extraction, and Playlist Hero Selection Sync)
+
+## Root Causes Identified & Fixes Applied
+
+### 1. Resume Restarting from 0%, Duplicate Files with `( - )`, and Stuck at Finalizing (99.5%)
+- **Root Causes**:
+  1. **Intrusive Disk Renaming**: After completion, lines 1833–1847 of `download.rs` called `sanitize_clean_stem` and renamed the output file on disk (e.g. converting `Koi Chakkar Nai (Full Video)...` to `Koi Chakkar Nai ( - )...`). When resumed, yt-dlp looked for the original filename matching the `.part` file, couldn't find the complete file, started downloading anew from 0%, and created two identical ~70MB files.
+  2. **Premature Termination Before Finalization**: Line 1795 of `download.rs` evaluated `if !was_active { return; }` immediately after `child.wait()`. If a watchdog or cancel check raced with process exit, execution exited early before finalizing `final_file_path`, sweeping staging files, or updating SQLite to `Completed`, leaving tasks permanently stuck in "Finalizing" (99.5%).
+- **Remediation**:
+  - Removed the post-process file rename in `download.rs`. Added `--windows-filenames` directly to yt-dlp args so paths and filenames are sanitized natively by yt-dlp from the start.
+  - Updated completion logic in `download.rs`: whenever `status.success()` is true, completion, file discovery, cleanup, and SQLite state update to `Completed` ALWAYS execute, preventing tasks from remaining stuck at "Finalizing".
+  - Refined intermediate staging cleanup (`is_intermediate_staging_file`) to match both raw title prefix and sanitized stem so `.part` and intermediate files are deleted upon download completion.
+
+### 2. WebM Download Failure & Orphan Segregated Files (.f136, .f140, .temp.webm)
+- **Root Causes**:
+  - When selecting WebM, yt-dlp selected H.264 video (`f136`) and AAC audio (`f140`), and applied `--remux-video webm`. Muxing H.264 and AAC into a WebM container without transcoding is rejected by ffmpeg, generating a corrupt 262-byte `.temp.webm` file and aborting the process.
+- **Remediation**:
+  - In `download.rs`, updated the format selector for WebM to prioritize native WebM streams: `bv*[ext=webm]+ba*[ext=webm]/bv*[vcodec^=vp9]+ba*[acodec^=opus]/bestvideo+bestaudio/best`.
+  - Removed the conflicting `--remux-video webm` flag.
+  - Added fallback merger transcoding arguments `Merger:-c:v libvpx-vp9 -c:a libopus` for WebM containers so any non-VP9/Opus streams are cleanly encoded rather than erroring out.
+
+### 3. Age-Restricted & Private YouTube Video Analysis and In-App Cookie Resolution
+- **Root Causes**:
+  1. `get_cookie_file_path` did not cross-reference `youtube` and `google` cookie files. If the user logged into their Google account (`google.txt`), YouTube inspection looking for `youtube.txt` failed to locate the cookies.
+  2. yt-dlp required YouTube extractor arguments to use the web client (`--extractor-args "youtube:player_client=web,default"`) to allow authenticated sessions to view age-restricted videos (`-HFImHY8QFi`).
+  3. `win.on_window_event` only listened for `CloseRequested`, missing cases where the window was destroyed programmatically.
+- **Remediation**:
+  - In `auth.rs`, added bidirectional fallback in `get_cookie_file_path`: if `youtube.txt` is missing, falls back to `google.txt`; if `google.txt` is missing, falls back to `youtube.txt`.
+  - Added `WindowEvent::Destroyed` to `on_window_event` in `auth.rs`.
+  - Added `--extractor-args "youtube:player_client=web,default;skip=translated_subs,comments"` across `metadata.rs` (`fetch_video_info`, `fetch_playlist_info`, `get_video_stream_url`) and `download.rs`.
+
+### 4. Playlist Row Selection Sync with Hero Card
+- **Root Causes**:
+  - In `App.tsx`, `handlePlayVideo` promoted the clicked playlist item to the hero player, but did not update `selectedPlaylistItems`, leaving the checkbox and selection border stuck on the previous item.
+  - In `PlaylistPanel.tsx`, line 398 checked only `isSelected` for the active outline styling, ignoring `isHeroActiveTrack`.
+- **Remediation**:
+  - In `App.tsx` (`handlePlayVideo`), added `setSelectedPlaylistItems(new Set([targetVideo.id]))`.
+  - In `PlaylistPanel.tsx`, updated row highlight to `isItemActive = isSelected || isHeroActiveTrack`, applying active styling and subtle accent background tint.
+
+## Verification & Final Status
+- **Cargo Check (`src-tauri`)**: Passed (Code 0).
+- **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
+- **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors, bundled in 5.79s).
 - **Protocol Rule**: `devizee-extension/` directory 100% untouched.
-
-
-
-

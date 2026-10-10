@@ -178,7 +178,7 @@ pub async fn fetch_video_info(
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
-        "youtube:skip=translated_subs,comments",
+        "youtube:player_client=web,default;skip=translated_subs,comments",
         "--js-runtimes",
         "node",
     ]);
@@ -518,7 +518,7 @@ pub async fn get_video_stream_url(
         "3",
         "--no-warnings",
         "--extractor-args",
-        "youtube:skip=translated_subs,comments",
+        "youtube:player_client=web,default;skip=translated_subs,comments",
     ]);
     let target_url = sanitize_media_url_for_metadata(&url);
     let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&target_url);
@@ -580,7 +580,7 @@ pub async fn fetch_playlist_info(
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
-        "youtube:skip=translated_subs,comments",
+        "youtube:player_client=web,default;skip=translated_subs,comments",
     ]);
     let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&url);
     if !auth_cookie_args.is_empty() {

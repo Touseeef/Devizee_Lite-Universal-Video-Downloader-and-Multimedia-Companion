@@ -1452,6 +1452,7 @@ export default function App() {
     transitionPlayback({ type: "video", id: targetVideo.id, state: "playing" });
 
     // If selecting a video from playlist, promote to active main card
+    setSelectedPlaylistItems(new Set([targetVideo.id]));
     if (!videoInfo || videoInfo.id !== targetVideo.id) {
       setSelectedFormat(null);
       setVideoInfo({
