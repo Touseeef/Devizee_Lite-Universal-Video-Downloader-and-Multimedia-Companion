@@ -519,6 +519,38 @@ pub(crate) fn cleanup_orphan_part_files(root: &std::path::Path) -> usize {
     removed
 }
 
+/// Helper to identify temporary staging, multi-stream, and incomplete download files:
+/// Matches .part, .ytdl, .temp.*, and multi-stream intermediate files (.f140.m4a, .f609.mp4, etc.)
+pub(crate) fn is_intermediate_staging_file(fname: &str, video_id: &str, title_stem: &str) -> bool {
+    let id_pattern = if video_id.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", video_id)
+    };
+    let matches_video = !video_id.is_empty() && (fname.contains(video_id) || fname.contains(&id_pattern));
+    let matches_title = !title_stem.is_empty() && title_stem.len() > 3 && fname.contains(title_stem);
+    if !matches_video && !matches_title {
+        return false;
+    }
+
+    if fname.ends_with(".part") || fname.ends_with(".ytdl") || fname.contains(".temp.") {
+        return true;
+    }
+
+    // Match intermediate format streams like .f140.m4a, .f609.mp4, .f137.mp4, .f137.mp4.part
+    if let Some(f_idx) = fname.find(".f") {
+        let rest = &fname[f_idx + 2..];
+        if let Some(dot_idx) = rest.find('.') {
+            let digits = &rest[..dot_idx];
+            if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
 /// Frontend calls this on startup with the current saveFolder path.
 /// Returns the number of orphan files removed (0 if none).
 #[tauri::command]
@@ -705,11 +737,12 @@ pub async fn start_download(
     let task_id_clone = task_id.clone();
     let app_clone = app.clone();
 
+    let initial_file_path = Some(download_dir.to_string_lossy().to_string());
     let record = db::DownloadRecord {
         id: task_id.clone(),
         url: url.clone(),
         title: title.clone(),
-        file_path: None,
+        file_path: initial_file_path.clone(),
         status: DownloadStatus::Queued,
         percent: 0.0,
         format: format_label.unwrap_or_else(|| format_id.clone()),
@@ -746,7 +779,7 @@ pub async fn start_download(
             status: DownloadStatus::Queued,
             error_code: None,
             error: None,
-            file_path: None,
+            file_path: initial_file_path.clone(),
             downloaded_bytes: None,
             total_bytes: None,
         },
@@ -778,7 +811,7 @@ pub async fn start_download(
         }
     };
 
-    // Phase 4: Handle .part file migration if the download directory was changed
+    // Phase 4: Dynamic intermediate staging file migration if the download directory was changed
     let mut old_dir_to_check: Option<PathBuf> = None;
     if let Some(state) = app.try_state::<AppState>() {
         if let Ok(conn) = state.db_conn.lock() {
@@ -786,9 +819,14 @@ pub async fn start_download(
                 if let Some(prev) = records.into_iter().find(|r| r.id == task_id || r.url == url) {
                     if let Some(prev_path_str) = prev.file_path {
                         let prev_p = PathBuf::from(prev_path_str);
-                        if let Some(prev_parent) = prev_p.parent() {
-                            if prev_parent != download_dir && prev_parent.exists() {
-                                old_dir_to_check = Some(prev_parent.to_path_buf());
+                        let prev_dir = if prev_p.is_dir() {
+                            Some(prev_p)
+                        } else {
+                            prev_p.parent().map(|p| p.to_path_buf())
+                        };
+                        if let Some(pdir) = prev_dir {
+                            if pdir != download_dir && pdir.exists() {
+                                old_dir_to_check = Some(pdir);
                             }
                         }
                     }
@@ -797,43 +835,15 @@ pub async fn start_download(
         }
     }
 
-    if old_dir_to_check.is_none() {
-        let mut candidates = Vec::new();
-        if let Ok(home_downloads) = app.path().download_dir() {
-            let default_base = home_downloads.join("Devizee");
-            candidates.push(default_base.join("Videos"));
-            candidates.push(default_base.join("Audio"));
-            candidates.push(home_downloads);
-        }
-        if let Ok(desktop) = app.path().desktop_dir() {
-            candidates.push(desktop);
-        }
-        for candidate in candidates {
-            if candidate != download_dir && candidate.exists() {
-                if let Ok(entries) = std::fs::read_dir(&candidate) {
-                    let has_match = entries.flatten().any(|e| {
-                        let name = e.file_name().to_string_lossy().to_string();
-                        (name.ends_with(".part") || name.ends_with(".ytdl"))
-                            && (!video_id_for_cleanup.is_empty() && name.contains(&video_id_for_cleanup))
-                    });
-                    if has_match {
-                        old_dir_to_check = Some(candidate);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    // If an old directory has matching .part / .ytdl files, move them to download_dir for resumption
+    // If an old directory has matching staging files, migrate them to download_dir for seamless resumption
+    let title_stem = sanitize_clean_stem(&title_clone);
     if let Some(ref old_dir) = old_dir_to_check {
         if let Ok(entries) = std::fs::read_dir(old_dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_file() {
                     let fname = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    let is_temp = fname.ends_with(".part") || fname.ends_with(".ytdl");
-                    if is_temp && (!video_id_for_cleanup.is_empty() && fname.contains(&video_id_for_cleanup)) {
+                    if is_intermediate_staging_file(&fname, &video_id_for_cleanup, &title_stem) {
                         let dest = download_dir.join(&fname);
                         if std::fs::rename(&p, &dest).is_err() {
                             let _ = std::fs::copy(&p, &dest);
@@ -863,9 +873,12 @@ pub async fn start_download(
                 // Enforce AAC audio encoding (192 kbps) during MP4 merge.
                 // Premiere Pro strictly rejects Opus audio in MP4 ("unsupported compression type").
                 // Transcoding audio takes < 1 second and guarantees 100% universal timeline playback.
-                "Merger:-c:a aac -b:a 192k -movflags +faststart"
+                Some("Merger:-c:a aac -b:a 192k -movflags +faststart")
+            } else if ext == "mov" || ext == "m4a" {
+                Some("Merger:-movflags +faststart")
             } else {
-                "Merger:-movflags +faststart"
+                // Native open web formats (WebM / MKV) do not support QuickTime movflags
+                None
             };
 
             cmd.env("PYTHONIOENCODING", "utf-8");
@@ -889,9 +902,8 @@ pub async fn start_download(
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
                 "youtube:skip=translated_subs,comments",
-                // PERFORMANCE & NLE COMPATIBILITY: Faststart moov atom + universal AAC audio in MP4
-                "--postprocessor-args",
-                merger_postproc_args,
+                "--js-runtimes",
+                "node",
                 // W3-8: Network resilience for DASH/HLS multi-fragment downloads.
                 // A single dropped fragment on a shaky Wi-Fi connection used to
                 // abort the entire download. These flags retry each fragment up
@@ -911,6 +923,10 @@ pub async fn start_download(
                 "--convert-thumbnails",
                 "jpg",
             ]);
+
+            if let Some(postproc) = merger_postproc_args {
+                cmd.args(["--postprocessor-args", postproc]);
+            }
 
             if allow_insecure_ssl_clone == Some(true) {
                 cmd.arg("--no-check-certificates");
@@ -1504,7 +1520,20 @@ pub async fn start_download(
                             .trim_matches('"')
                             .to_string();
                         if !fp.is_empty() && !is_aux_file {
-                            final_file_path = Some(fp);
+                            final_file_path = Some(fp.clone());
+                            if let Some(state) = app_clone.try_state::<AppState>() {
+                                if let Ok(conn) = state.db_conn.lock() {
+                                    let _ = db::update_download_status(
+                                        &conn,
+                                        &task_id_clone,
+                                        &DownloadStatus::Downloading,
+                                        0.0,
+                                        Some(&fp),
+                                        None,
+                                        None,
+                                    );
+                                }
+                            }
                         }
                     }
                 } else if line.contains("DEVIZEE_PROGRESS:") {
@@ -1673,7 +1702,7 @@ pub async fn start_download(
                                     &task_id_clone,
                                     &status,
                                     percent,
-                                    None,
+                                    final_file_path.as_deref(),
                                     None,
                                     None,
                                 );
@@ -1718,7 +1747,7 @@ pub async fn start_download(
                             &task_id_clone,
                             &DownloadStatus::Muxing,
                             99.5,
-                            None,
+                            final_file_path.as_deref(),
                             None,
                             None,
                         );
@@ -1729,7 +1758,20 @@ pub async fn start_download(
                         .replace("has already been downloaded", "");
                     let fp = cleaned.trim().trim_matches('"').to_string();
                     if !fp.is_empty() {
-                        final_file_path = Some(fp);
+                        final_file_path = Some(fp.clone());
+                        if let Some(state) = app_clone.try_state::<AppState>() {
+                            if let Ok(conn) = state.db_conn.lock() {
+                                let _ = db::update_download_status(
+                                    &conn,
+                                    &task_id_clone,
+                                    &DownloadStatus::Completed,
+                                    100.0,
+                                    Some(&fp),
+                                    None,
+                                    None,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -1804,31 +1846,19 @@ pub async fn start_download(
                 }
             }
 
-            // Clean up any remaining .part or .ytdl files associated with this download, regardless of path changes
+            // Clean up all intermediate staging, multi-stream, and incomplete files associated with this download
             let mut cleanup_dirs: Vec<PathBuf> = vec![download_dir_clone.clone()];
             if let Some(ref tp) = resolved_temp_dir {
-                cleanup_dirs.push(tp.clone());
+                if !cleanup_dirs.contains(tp) {
+                    cleanup_dirs.push(tp.clone());
+                }
             }
             if let Some(ref old) = old_dir_for_thread {
-                cleanup_dirs.push(old.clone());
-            }
-            if let Ok(desktop) = app_clone.path().desktop_dir() {
-                if !cleanup_dirs.contains(&desktop) {
-                    cleanup_dirs.push(desktop);
-                }
-            }
-            if let Ok(downloads) = app_clone.path().download_dir() {
-                let dev_v = downloads.join("Devizee").join("Videos");
-                let dev_a = downloads.join("Devizee").join("Audio");
-                if dev_v.exists() && !cleanup_dirs.contains(&dev_v) {
-                    cleanup_dirs.push(dev_v);
-                }
-                if dev_a.exists() && !cleanup_dirs.contains(&dev_a) {
-                    cleanup_dirs.push(dev_a);
+                if !cleanup_dirs.contains(old) {
+                    cleanup_dirs.push(old.clone());
                 }
             }
 
-            let id_pattern = format!("[{}]", video_id_for_cleanup);
             let title_stem = sanitize_clean_stem(&title_clone);
             for dir in cleanup_dirs {
                 if let Ok(entries) = std::fs::read_dir(&dir) {
@@ -1836,14 +1866,13 @@ pub async fn start_download(
                         let p = entry.path();
                         if p.is_file() {
                             let fname = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                            let is_temp_ext = fname.ends_with(".part") || fname.ends_with(".ytdl");
-                            if is_temp_ext {
-                                let matches_vid = !video_id_for_cleanup.is_empty()
-                                    && (fname.contains(&id_pattern) || fname.contains(&video_id_for_cleanup));
-                                let matches_title = !title_stem.is_empty() && title_stem.len() > 3 && fname.contains(&title_stem);
-                                if matches_vid || matches_title {
-                                    let _ = std::fs::remove_file(&p);
-                                }
+                            let p_str = p.to_string_lossy().to_string();
+                            // Guard: never delete the final successfully produced media file!
+                            if final_file_path.as_deref() == Some(&p_str) {
+                                continue;
+                            }
+                            if is_intermediate_staging_file(&fname, &video_id_for_cleanup, &title_stem) {
+                                let _ = std::fs::remove_file(&p);
                             }
                         }
                     }
@@ -2047,10 +2076,13 @@ pub async fn pause_download(
         }
     }
 
-    {
+    let existing_file_path = {
         let conn = state.db_conn.lock().map_err(|_| "Database lock poisoned")?;
         let _ = db::update_status_only(&conn, &task_id, &DownloadStatus::Interrupted);
-    }
+        db::get_all_downloads(&conn)
+            .ok()
+            .and_then(|recs| recs.into_iter().find(|r| r.id == task_id).and_then(|r| r.file_path))
+    };
 
     let _ = app.emit(
         "download-progress",
@@ -2062,7 +2094,7 @@ pub async fn pause_download(
             status: DownloadStatus::Interrupted,
             error_code: None,
             error: None,
-            file_path: None,
+            file_path: existing_file_path,
             downloaded_bytes: None,
             total_bytes: None,
         },

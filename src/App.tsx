@@ -2456,9 +2456,12 @@ function detectAudioMime(arr: Uint8Array): string {
     let retryAudioDir = settings.audioFolder || null;
 
     if (record.file_path) {
-      const lastSlash = Math.max(record.file_path.lastIndexOf("/"), record.file_path.lastIndexOf("\\"));
-      if (lastSlash > 0) {
-        const folder = record.file_path.substring(0, lastSlash);
+      let cleaned = record.file_path.replace(/\\/g, "/").trim();
+      cleaned = cleaned.replace(/\/+$/, "");
+      const lastSlash = cleaned.lastIndexOf("/");
+      const hasExt = /\.[a-zA-Z0-9]{2,5}$/.test(cleaned);
+      const folder = hasExt && lastSlash > 0 ? cleaned.substring(0, lastSlash) : cleaned;
+      if (folder) {
         retryBaseDir = folder;
         retryVideoDir = folder;
         retryAudioDir = folder;

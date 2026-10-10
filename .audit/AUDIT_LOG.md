@@ -318,5 +318,55 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **cargo clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
 - **npm run build (`devizee-lite`)**: Passed (Code 0, 0 TS errors, bundled in 5.04s).
 
+---
+
+# Pre-Release Sprint (Part 3: Custom Path Loss on Pause/Resume, Multi-Stream .part/.temp Staging Cleanup, WebM Muxing & In-App Auth Auto-Close)
+
+## Root Cause Analysis & Remediations Executed
+
+### 1. Fix Custom Download Path Lost on Pause/Resume
+- **Root Cause**:
+  1. In `src-tauri/src/download.rs`, `start_download` initialized `record.file_path` as `None` when inserting into SQLite via `db::insert_download`.
+  2. `pause_download` updated status via `db::update_status_only`, leaving `file_path` as `NULL`.
+  3. When the user resumed via `handleRetryDownload` (`App.tsx`), `record.file_path` was `null`, so it fell back to `settings.saveFolder` (`Downloads/Devizee/Videos`).
+  4. Furthermore, `record.file_path.substring(0, lastSlash)` in `App.tsx` incorrectly truncated directory-only paths (e.g. `C:/Users/Anon/Music` became `C:/Users/Anon`).
+- **Remediation**:
+  - In `download.rs`, `record.file_path` is initialized immediately with `Some(download_dir.to_string_lossy().to_string())`.
+  - When yt-dlp emits `Destination:` or `Merging formats into`, SQLite is updated immediately with `final_file_path`.
+  - In `pause_download`, the progress event emits the stored `file_path` from SQLite.
+  - In `App.tsx`, `handleRetryDownload` parses `record.file_path`, correctly differentiating between directories and files with extensions, and passes the exact custom path as `baseDir`, `videoDir`, and `audioDir`.
+
+### 2. Fix Orphaned .part and Segregated Intermediate Streams (.f140, .f609, .temp.webm)
+- **Root Cause**:
+  1. The `.part` cleanup logic hardcoded candidate directories (`Desktop`, `Downloads/Devizee/Videos`, `Audio`) and only looked for files ending in `.part` or `.ytdl`.
+  2. yt-dlp DASH/multi-stream intermediate audio/video files (e.g., `.f140.m4a`, `.f609.mp4`, `.f137.mp4`, `.temp.webm`) were completely ignored.
+- **Remediation**:
+  - Implemented `is_intermediate_staging_file` in `download.rs`, covering `.part`, `.ytdl`, `.temp.*`, and multi-stream pattern `.f[0-9]+.*`.
+  - Pre-flight migration dynamically queries `prev.file_path` from SQLite and moves all matching intermediate staging files to `download_dir` for byte-accurate resumption.
+  - Post-completion cleanup sweeps `download_dir`, previous DB directory, and temp directory, explicitly deleting all matching staging files while safeguarding the final produced media file (`final_file_path`).
+
+### 3. Fix WebM Segregated Intermediate Streams & Missing .webm Output
+- **Root Cause**:
+  `merger_postproc_args` previously passed `Merger:-movflags +faststart` to all non-MP4 formats. For WebM containers (Matroska/EBML), `-movflags` is invalid and caused ffmpeg to fail during merge, leaving `.temp.webm` and unmerged stream files behind.
+- **Remediation**:
+  Updated `merger_postproc_args` to only apply `Merger:-c:a aac -b:a 192k -movflags +faststart` for MP4 and `Merger:-movflags +faststart` for MOV/M4A. For native open web containers (`webm`, `mkv`), no movflags are passed. ffmpeg muxes cleanly to `.webm`.
+
+### 4. Fix In-App Sign-In Window Auto-Close & Cookie Detection
+- **Root Cause**:
+  1. `secure_cookie_file` used `icacls "%USERNAME%:F"` with `/inheritance:r`, which broke permissions and caused `os error 5: Access is denied` when reading `youtube.txt`. This caused `check_session_status` to report `is_authenticated: false` and `cookie_count: 0`.
+  2. The in-app login window only saved cookies on manual window close (`CloseRequested`), never automatically closing when login completed.
+- **Remediation**:
+  - Replaced inheritance-stripping DACL command with `icacls ... /reset` in `secure_cookie_file`, ensuring standard protected user profile ACLs without breaking access.
+  - Added `has_auth_session_cookies` detecting authenticating cookies (`SID`, `SSID`, `HSID`, `LOGIN_INFO` for YouTube; `CAUTH` for Coursera; token/session cookies for custom sites).
+  - Added background polling task in `open_in_app_login` that monitors `win.cookies()`, saves cookies, emits `auth-session-updated`, and automatically closes the login window once authenticated.
+  - Passed `--js-runtimes node` in both `metadata.rs` and `download.rs` to ensure yt-dlp solves YouTube JS challenges.
+
+## Verification & Status
+- **Cargo Check (`src-tauri`)**: Passed (Code 0).
+- **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
+- **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors).
+- **Protocol Rule**: `devizee-extension/` directory 100% untouched.
+
+
 
 

@@ -179,6 +179,8 @@ pub async fn fetch_video_info(
         "no-youtube-unavailable-videos",
         "--extractor-args",
         "youtube:skip=translated_subs,comments",
+        "--js-runtimes",
+        "node",
     ]);
 
     if allow_insecure_ssl == Some(true) {

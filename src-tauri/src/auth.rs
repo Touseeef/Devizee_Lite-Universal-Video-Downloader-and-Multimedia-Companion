@@ -48,37 +48,17 @@ pub fn get_cookie_file_path(site: &str) -> PathBuf {
     get_cookies_dir().join(format!("{}.txt", key))
 }
 
-/// Enforces Windows file security and NTFS encryption:
-/// 1. Strips inheritance and grants Full Control strictly to current %USERNAME%.
-/// 2. Applies EncryptFileW (Windows EFS) so the file is encrypted at rest and only readable by the current user.
+/// Enforces safe Windows file permissions:
+/// Ensures the Netscape cookie jar in %LOCALAPPDATA%\Devizee\cookies inherits
+/// standard protected user-profile ACLs (accessible to current user, SYSTEM, and yt-dlp).
 #[cfg(target_os = "windows")]
 pub fn secure_cookie_file(path: &Path) {
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::process::CommandExt;
-
-    // 1. Restrict DACL to current user
-    if let Ok(username) = std::env::var("USERNAME") {
-        let path_str = path.to_string_lossy();
-        let _ = std::process::Command::new("icacls")
-            .args([
-                path_str.as_ref(),
-                "/inheritance:r",
-                "/grant:r",
-                &format!("{}:F", username),
-            ])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .output();
-    }
-
-    // 2. Encrypt using Windows EFS (EncryptFileW)
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    unsafe {
-        let _ = windows_sys::Win32::Storage::FileSystem::EncryptFileW(wide.as_ptr());
-    }
+    let path_str = path.to_string_lossy();
+    let _ = std::process::Command::new("icacls")
+        .args([path_str.as_ref(), "/reset"])
+        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .output();
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -251,6 +231,73 @@ pub fn check_session_status(site: &str) -> SessionStatus {
 pub fn is_session_authenticated(site: &str) -> bool {
     let status = check_session_status(site);
     status.is_authenticated && !status.is_expired
+}
+
+/// Detects presence of authenticated session cookies for known and custom sites.
+pub fn has_auth_session_cookies(site: &str, cookies: &[tauri::webview::Cookie<'_>]) -> bool {
+    let site_lower = site.to_lowercase();
+    for c in cookies {
+        let name = c.name().trim();
+        let name_lower = name.to_lowercase();
+        let domain = c.domain().unwrap_or("").to_lowercase();
+
+        if site_lower == "youtube" {
+            if (name == "SID"
+                || name == "SSID"
+                || name == "HSID"
+                || name == "LOGIN_INFO"
+                || name == "__Secure-1PSID"
+                || name == "__Secure-3PSID")
+                && (domain.contains("youtube.com") || domain.contains("google.com"))
+            {
+                return true;
+            }
+        } else if site_lower == "coursera" {
+            if (name == "CAUTH" || name == "session_token" || name_lower.contains("session"))
+                && domain.contains("coursera.org")
+            {
+                return true;
+            }
+        } else if site_lower == "instagram" {
+            if (name == "sessionid" || name == "ds_user_id") && domain.contains("instagram.com") {
+                return true;
+            }
+        } else if site_lower == "tiktok" {
+            if (name == "sessionid" || name == "sessionid_ss") && domain.contains("tiktok.com") {
+                return true;
+            }
+        } else if site_lower == "twitter" || site_lower == "x" {
+            if (name == "auth_token" || name == "ct0")
+                && (domain.contains("x.com") || domain.contains("twitter.com"))
+            {
+                return true;
+            }
+        } else if site_lower == "reddit" {
+            if (name == "reddit_session" || name_lower.contains("token"))
+                && domain.contains("reddit.com")
+            {
+                return true;
+            }
+        } else if site_lower == "twitch" {
+            if name == "auth-token" && domain.contains("twitch.tv") {
+                return true;
+            }
+        } else {
+            // Universal site detector fallback for all 1,800+ sites
+            if name_lower.contains("session")
+                || name_lower.contains("auth_token")
+                || name_lower.contains("authtoken")
+                || name_lower.contains("login")
+                || name_lower.contains("user_token")
+                || name_lower == "cauth"
+                || name_lower == "sid"
+                || name_lower == "ssid"
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Preconfigured default login URLs and titles for platforms frequently requiring auth.
@@ -511,12 +558,47 @@ pub async fn open_in_app_login(
 
     // Automatically extract and persist cookies on window close
     let win_for_event = win.clone();
+    let site_for_event = site_clone.clone();
+    let app_for_event = app_clone.clone();
     win.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { .. } = event {
             if let Ok(cookies) = win_for_event.cookies() {
-                let _ = write_netscape_cookies(&site_clone, &cookies);
-                let status = check_session_status(&site_clone);
-                let _ = app_clone.emit("auth-session-updated", status);
+                let _ = write_netscape_cookies(&site_for_event, &cookies);
+                let status = check_session_status(&site_for_event);
+                let _ = app_for_event.emit("auth-session-updated", status);
+            }
+        }
+    });
+
+    // Background monitor: auto-detect login completion and auto-close WebView window
+    let win_for_monitor = win.clone();
+    let site_for_monitor = site_clone.clone();
+    let app_for_monitor = app_clone.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticks = 0;
+        // Poll every 1.5s for up to 10 minutes (400 ticks)
+        while ticks < 400 {
+            tokio::time::sleep(tokio::time::Duration::from_millis(1500)).await;
+            ticks += 1;
+
+            if !win_for_monitor.is_visible().unwrap_or(false) {
+                break;
+            }
+
+            if let Ok(cookies) = win_for_monitor.cookies() {
+                if has_auth_session_cookies(&site_for_monitor, &cookies) {
+                    // Allow 600ms for final response headers and redirect cookies to settle
+                    tokio::time::sleep(tokio::time::Duration::from_millis(600)).await;
+                    if let Ok(latest_cookies) = win_for_monitor.cookies() {
+                        let _ = write_netscape_cookies(&site_for_monitor, &latest_cookies);
+                    } else {
+                        let _ = write_netscape_cookies(&site_for_monitor, &cookies);
+                    }
+                    let status = check_session_status(&site_for_monitor);
+                    let _ = app_for_monitor.emit("auth-session-updated", status);
+                    let _ = win_for_monitor.close();
+                    break;
+                }
             }
         }
     });
