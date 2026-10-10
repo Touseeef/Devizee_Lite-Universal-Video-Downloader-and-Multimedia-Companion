@@ -624,13 +624,21 @@ pub async fn start_download(
         "mp3", "m4a", "wav", "flac", "opus", "aac", "ogg"
     ];
     let ext_lower = ext.to_lowercase();
-    let ext = if VALID_EXTENSIONS.contains(&ext_lower.as_str()) {
+    let mut ext = if VALID_EXTENSIONS.contains(&ext_lower.as_str()) {
         ext_lower
     } else if is_audio_only {
         "mp3".to_string()
     } else {
         "mp4".to_string()
     };
+    // SPRINT FIX: If ext is webm, fall back immediately to mp4 (or opus for audio)
+    if ext == "webm" {
+        ext = if is_audio_only {
+            "opus".to_string()
+        } else {
+            "mp4".to_string()
+        };
+    }
 
     let download_dir = resolve_output_dir(
         &app,
@@ -894,15 +902,18 @@ pub async fn start_download(
                 None
             };
 
+            let download_progress_template = format!("download:{}", progress_template);
             cmd.env("PYTHONIOENCODING", "utf-8");
             cmd.args([
                 "--windows-filenames",
                 "--encoding",
                 "utf-8",
+                "--progress",
+                "--no-quiet",
                 "--newline",
                 "--no-colors",
                 "--progress-template",
-                progress_template,
+                &download_progress_template,
                 "--print",
                 "after_move:filepath",
                 "-o",

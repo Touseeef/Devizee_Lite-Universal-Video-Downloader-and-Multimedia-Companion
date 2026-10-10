@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
     AlertCircle,
     CheckSquare,
@@ -49,6 +49,7 @@ export function PlaylistPanel({
     history,
     audioRef,
     activeVideoInfo,
+    activeVideoId,
 }: {
     t: (key: TranslationKey) => string;
     playlistInfo: PlaylistInfo | null;
@@ -75,6 +76,7 @@ export function PlaylistPanel({
     history: DownloadRecord[];
     audioRef: React.RefObject<HTMLAudioElement | null>;
     activeVideoInfo?: VideoInfo | null;
+    activeVideoId?: string | null;
 }) {
     // Progressive pagination to eliminate UI lag on large playlists
     const [visibleCount, setVisibleCount] = useState(20);
@@ -84,8 +86,21 @@ export function PlaylistPanel({
         setVisibleCount(20);
     }, [playlistInfo?.id]);
 
-    const totalEntries = playlistInfo?.entries.length || 0;
-    const displayedEntries = playlistInfo ? playlistInfo.entries.slice(0, visibleCount) : [];
+    // Move the active video entry to index 0 while keeping the rest in original order
+    const orderedEntries = useMemo(() => {
+        if (!playlistInfo?.entries) return [];
+        const entries = playlistInfo.entries;
+        const currentActiveId = activeVideoId || activeVideoInfo?.id;
+        if (!currentActiveId) return entries;
+        const activeIdx = entries.findIndex((e) => e.id === currentActiveId);
+        if (activeIdx <= 0) return entries;
+        const activeItem = entries[activeIdx];
+        const rest = entries.filter((_, idx) => idx !== activeIdx);
+        return [activeItem, ...rest];
+    }, [playlistInfo?.entries, activeVideoId, activeVideoInfo?.id]);
+
+    const totalEntries = orderedEntries.length;
+    const displayedEntries = orderedEntries.slice(0, visibleCount);
     const hasMore = visibleCount < totalEntries;
 
     const handleLoadMore = () => {
@@ -387,7 +402,7 @@ export function PlaylistPanel({
                         {displayedEntries.map((entry, idx) => {
                             const isSelected = selectedIds.has(entry.id);
                             const isThisPreviewing = previewingId === entry.id;
-                            const isHeroActiveTrack = !!(activeVideoInfo && (activeVideoInfo.id === entry.id || activeVideoInfo.url === entry.url));
+                            const isHeroActiveTrack = (activeVideoId ? activeVideoId === entry.id : false) || !!(activeVideoInfo && (activeVideoInfo.id === entry.id || activeVideoInfo.url === entry.url));
                             const entryTask = history.find(
                                 (h) => h.id.startsWith(entry.id) || h.url.includes(entry.id)
                             );

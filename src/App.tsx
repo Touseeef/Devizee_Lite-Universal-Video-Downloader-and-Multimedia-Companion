@@ -452,11 +452,7 @@ export default function App() {
 
   // User Settings State
   const [settings, setSettings] = useState(() => {
-    const saved = localStorage.getItem("devizee_settings");
-    if (saved) {
-      try { return JSON.parse(saved); } catch { }
-    }
-    return {
+    const defaultSettings = {
       // General
       language: "en",
       launchOnBoot: false,
@@ -522,6 +518,19 @@ export default function App() {
       allowInsecureSSL: false,
       cookiesFromBrowser: "none",
     };
+
+    const saved = localStorage.getItem("devizee_settings");
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        return {
+          ...defaultSettings,
+          ...parsed,
+          downloadSubtitles: parsed.downloadSubtitles ?? false,
+        };
+      } catch { }
+    }
+    return defaultSettings;
   });
 
   // Load settings from SQLite database and reconcile with localStorage (Phase 4)
@@ -1407,12 +1416,19 @@ export default function App() {
           displayedPercent = prevPercent;
         }
 
+        const resolvedSpeed = (p.speed && p.speed.trim() !== "")
+          ? p.speed
+          : (p.status === "downloading" ? "Calculating..." : (newHistory[idx].speed || ""));
+        const resolvedEta = (p.eta && p.eta.trim() !== "" && p.eta !== "NA")
+          ? p.eta
+          : (p.status === "downloading" ? "--" : (newHistory[idx].eta || "--"));
+
         newHistory[idx] = {
           ...newHistory[idx],
           status: p.status,
           percent: displayedPercent,
-          speed: p.speed,
-          eta: p.eta,
+          speed: resolvedSpeed,
+          eta: resolvedEta,
           file_path: p.file_path || newHistory[idx].file_path,
           error_code: p.error_code || newHistory[idx].error_code,
           error_message: p.error || newHistory[idx].error_message,
@@ -2018,8 +2034,20 @@ function detectAudioMime(arr: Uint8Array): string {
         setFetchError("DRM_PROTECTED: This media or streaming platform uses hardware-level DRM encryption (Widevine / PlayReady). Devizee complies with copyright standards and cannot download from subscription streaming services.");
       } else if (errStr.startsWith("AUTH_EXPIRED:") || errStr.includes("AUTH_EXPIRED")) {
         setFetchError("AUTH_EXPIRED: Your session has expired. Please go to Settings > Accounts & Sessions to re-login.");
-      } else if (errStr.startsWith("AUTH_REQUIRED:") || errStr.includes("AUTH_REQUIRED") || lower.includes("sign in to confirm") || lower.includes("login required") || lower.includes("requires login") || lower.includes("private video") || lower.includes("account login required")) {
-        setFetchError("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts & Sessions to Sign In.");
+      } else if (
+        errStr.startsWith("AUTH_REQUIRED:") ||
+        errStr.includes("AUTH_REQUIRED") ||
+        lower.includes("sign in to confirm") ||
+        lower.includes("login required") ||
+        lower.includes("requires login") ||
+        lower.includes("private video") ||
+        lower.includes("account login required") ||
+        lower.includes("age-restricted") ||
+        lower.includes("age restricted") ||
+        lower.includes("sign in to confirm your age") ||
+        lower.includes("age verification")
+      ) {
+        setFetchError("AUTH_REQUIRED: This video is age-restricted or requires login. Go to Settings > Accounts & Sessions to Sign In.");
       } else if (lower.includes("unable to extract") || lower.includes("update extraction engine") || lower.includes("nsig extraction") || lower.includes("js player")) {
         setFetchError("Update extraction engine: video platform format changed. Please update the engine in Settings.");
       } else if (lower.includes("no space") || lower.includes("disk full")) {
@@ -3294,6 +3322,7 @@ function detectAudioMime(arr: Uint8Array): string {
               history={history}
               audioRef={audioRef}
               activeVideoInfo={videoInfo}
+              activeVideoId={videoInfo?.id || null}
             />
           )}
 

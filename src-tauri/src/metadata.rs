@@ -254,18 +254,16 @@ pub async fn fetch_video_info(
 
             if !auth_cookie_args.is_empty() {
                 if is_age_issue {
-                    return Err("Age verification required: YouTube requires account age-verification (ID or credit card) for this video, or your session has expired. Check https://myaccount.google.com/age-verification and re-sign in under Settings > Accounts & Sessions.".to_string());
+                    return Err("AUTH_EXPIRED: Your session has expired or requires adult account age-verification. Please sign in again under Settings > Accounts & Sessions.".to_string());
                 }
                 if let Some(site) = crate::auth::get_site_for_url(&target_url) {
                     eprintln!("[Devizee Auth] Session for site '{}' has expired or is invalid. Prompting user to re-login.", site);
                     return Err(format!("AUTH_EXPIRED: Your {} session has expired. Please go to Settings > Accounts & Sessions to re-login.", site));
                 }
+                return Err("AUTH_EXPIRED: Your session has expired. Please sign in again under Settings > Accounts & Sessions.".to_string());
             }
 
-            if is_age_issue {
-                return Err("AUTH_REQUIRED: This video is age-restricted. Go to Settings > Accounts & Sessions to Sign In with an adult Google account.".to_string());
-            }
-            return Err("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts & Sessions to Sign In.".to_string());
+            return Err("AUTH_REQUIRED: This video is age-restricted or requires login. Go to Settings > Accounts & Sessions to Sign In.".to_string());
         } else if err_lower.contains("unable to extract")
             || err_lower.contains("nsig extraction")
             || err_lower.contains("extractor error")

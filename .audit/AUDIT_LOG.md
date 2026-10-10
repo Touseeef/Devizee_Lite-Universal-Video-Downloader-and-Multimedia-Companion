@@ -469,3 +469,58 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
 - **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors, bundled in 7.10s).
 - **Protocol Rule**: `devizee-extension/` directory 100% untouched.
+
+---
+
+# Devizee Audit Log (Critical Sprint Fix)
+
+Executed at 2026-10-11 00:27:00+05:00 on branch `pre-release-sprint`.
+
+## Issues Resolved
+
+### 1. Download Progress Bar Broken (Stuck at "Starting", no speed/ETA)
+- **Root Cause**:
+  In `src-tauri/src/download.rs`, `--print after_move:filepath` without `--progress` and `--no-quiet` caused yt-dlp to enter quiet output mode, suppressing normal progress template ticks. Additionally, `--progress-template` lacked the `download:` stage specifier.
+- **Remediation**:
+  1. In `src-tauri/src/download.rs`, explicitly added `--progress`, `--no-quiet`, `--newline`, and prefixed the progress template as `download:DEVIZEE_PROGRESS:...`.
+  2. Preserved `--print after_move:filepath` so the final merged filepath is printed at completion without silencing the progress stream.
+  3. In `src/App.tsx`, added safe fallbacks for `p.speed` and `p.eta` in the `download-progress` listener so empty or missing fields render as `"Calculating..."` and `"--"` instead of breaking the UI.
+
+### 2. Completely Removed WebM Support (Standardized on Universal MP4)
+- **Root Cause**:
+  WebM muxing across arbitrary platform streams (VP9/Opus) caused playback incompatibility and intermittent failures.
+- **Remediation**:
+  1. In `src-tauri/src/download.rs`, coerced any requested `webm` extension immediately to `"mp4"` (or `"opus"` for audio).
+  2. In `src/components/downloads/VideoCard.tsx`, removed the WebM container switcher button and `(WebM)` labels; locked video downloads to universal MP4 (H.264 + AAC).
+  3. In `src/components/downloads/PlaylistPanel.tsx` and `src/components/downloads/BatchQueuePanel.tsx`, confirmed video presets are standardized on MP4.
+
+### 3. Subtitles Default OFF
+- **Root Cause**:
+  Subtitles toggle was previously inheriting active defaults from previous sessions or defaulting to on.
+- **Remediation**:
+  1. In `src/App.tsx`, updated settings initialization to explicitly enforce `downloadSubtitles: parsed.downloadSubtitles ?? false` and default `downloadSubtitles: false`.
+  2. In `src/components/settings/SettingsTab.tsx`, verified that the toggle defaults to OFF (`checked={settings.downloadSubtitles ?? false}`) and persists correctly upon toggle.
+
+### 4. Age-Restricted / Auth Prompt Fix
+- **Root Cause**:
+  In `src-tauri/src/metadata.rs`, age verification and expired session errors returned raw error strings (such as `Age verification required: ...`) that did not begin with `AUTH_REQUIRED:` or `AUTH_EXPIRED:`, bypassing the in-app sign-in banner in `App.tsx`.
+- **Remediation**:
+  1. In `src-tauri/src/metadata.rs` (`fetch_video_info` and `fetch_playlist_info`), standardized all age-restricted and login errors to return prefixed strings: `"AUTH_REQUIRED: This video is age-restricted or requires login. Go to Settings > Accounts & Sessions to Sign In."` or `"AUTH_EXPIRED: Your session has expired. Please sign in again under Settings > Accounts & Sessions."`.
+  2. In `src/App.tsx` (`analyzeUrl`), enhanced error matching to catch all age-restricted variations (`age-restricted`, `age verification`, `sign in to confirm your age`) and surface the in-app WebView authentication banner.
+
+### 5. Playlist Active Song Sorted to Top
+- **Root Cause**:
+  When a playlist entry was selected or clicked, it remained at its original index position within the list rather than jumping to index 0 of the displayed drawer.
+- **Remediation**:
+  1. In `src/components/downloads/PlaylistPanel.tsx`, added `activeVideoId?: string | null` prop.
+  2. Implemented non-mutating `orderedEntries` sorting that places the entry matching `activeVideoId` (or `activeVideoInfo.id`) at index 0 of the playlist display while preserving the original relative order of all remaining entries.
+  3. In `src/App.tsx`, passed `activeVideoId={videoInfo?.id || null}` to `<PlaylistPanel />`.
+  4. Clicking an item triggers `onPlayVideo(entry)`, updating `videoInfo.id` and immediately floating the selected song to index 0.
+
+---
+
+## Verification & Build Results
+- **Cargo Check (`src-tauri`)**: Passed (Code 0).
+- **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
+- **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors, bundled cleanly).
+- **Protocol Rule**: `devizee-extension/` directory 100% untouched.
