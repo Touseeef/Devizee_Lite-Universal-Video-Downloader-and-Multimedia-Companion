@@ -78,5 +78,14 @@ export type NowPlaying =
 // Playback source context to prevent queue collisions between live playlists and local library
 export type PlaySource = "none" | "downloadedLibrary" | "livePlaylist";
 
+export type SessionStatus = {
+    site: string;
+    is_authenticated: boolean;
+    cookie_count: number;
+    file_path: string;
+    is_expired: boolean;
+    updated_at: number | null;
+};
+
 // Primary Navigation Tabs for Devizee Lite
 export type TabType = "dashboard" | "downloads" | "multimedia" | "settings";

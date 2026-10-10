@@ -185,8 +185,15 @@ pub async fn fetch_video_info(
         cmd.arg("--no-check-certificates");
     }
 
-    for arg in cookies_args(cookies_from_browser.clone()) {
-        cmd.arg(arg);
+    let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&target_url);
+    if !auth_cookie_args.is_empty() {
+        for arg in &auth_cookie_args {
+            cmd.arg(arg);
+        }
+    } else {
+        for arg in cookies_args(cookies_from_browser.clone()) {
+            cmd.arg(arg);
+        }
     }
     cmd.arg("--");
     cmd.arg(&target_url);
@@ -243,9 +250,16 @@ pub async fn fetch_video_info(
                 && (url.contains("instagram.com")
                     || url.contains("tiktok.com")
                     || url.contains("twitter.com")
-                    || url.contains("x.com")))
+                    || url.contains("x.com")
+                    || url.contains("coursera.org")))
         {
-            return Err("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts to Sign In.".to_string());
+            if !auth_cookie_args.is_empty() {
+                if let Some(site) = crate::auth::get_site_for_url(&target_url) {
+                    eprintln!("[Devizee Auth] Session for site '{}' has expired or is invalid. Prompting user to re-login.", site);
+                    return Err(format!("AUTH_EXPIRED: Your {} session has expired. Please go to Settings > Accounts & Sessions to re-login.", site));
+                }
+            }
+            return Err("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts & Sessions to Sign In.".to_string());
         } else if err_lower.contains("unable to extract")
             || err_lower.contains("nsig extraction")
             || err_lower.contains("extractor error")
@@ -504,10 +518,17 @@ pub async fn get_video_stream_url(
         "--extractor-args",
         "youtube:skip=translated_subs,comments",
     ]);
-    for arg in cookies_args(cookies_from_browser) {
-        cmd.arg(arg);
-    }
     let target_url = sanitize_media_url_for_metadata(&url);
+    let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&target_url);
+    if !auth_cookie_args.is_empty() {
+        for arg in &auth_cookie_args {
+            cmd.arg(arg);
+        }
+    } else {
+        for arg in cookies_args(cookies_from_browser) {
+            cmd.arg(arg);
+        }
+    }
     cmd.arg("--");
     cmd.arg(&target_url);
     #[cfg(target_os = "windows")]
@@ -559,8 +580,15 @@ pub async fn fetch_playlist_info(
         "--extractor-args",
         "youtube:skip=translated_subs,comments",
     ]);
-    for arg in cookies_args(cookies_from_browser) {
-        cmd.arg(arg);
+    let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&url);
+    if !auth_cookie_args.is_empty() {
+        for arg in &auth_cookie_args {
+            cmd.arg(arg);
+        }
+    } else {
+        for arg in cookies_args(cookies_from_browser) {
+            cmd.arg(arg);
+        }
     }
     cmd.arg("--");
     cmd.arg(&url);
@@ -589,7 +617,13 @@ pub async fn fetch_playlist_info(
             || err_lower.contains("account login required")
             || err_lower.contains("sign in to confirm your age")
         {
-            return Err("AUTH_REQUIRED: This playlist requires you to be signed in. Go to Settings > Accounts to Sign In.".to_string());
+            if !auth_cookie_args.is_empty() {
+                if let Some(site) = crate::auth::get_site_for_url(&url) {
+                    eprintln!("[Devizee Auth] Session for site '{}' has expired or is invalid. Prompting user to re-login.", site);
+                    return Err(format!("AUTH_EXPIRED: Your {} session has expired. Please go to Settings > Accounts & Sessions to re-login.", site));
+                }
+            }
+            return Err("AUTH_REQUIRED: This playlist requires you to be signed in. Go to Settings > Accounts & Sessions to Sign In.".to_string());
         }
         let first_clean_line = stderr
             .lines()
@@ -707,8 +741,15 @@ pub async fn search_youtube(
         "--compat-options",
         "no-youtube-unavailable-videos",
     ]);
-    for arg in cookies_args(cookies_from_browser) {
-        cmd.arg(arg);
+    let auth_cookie_args = crate::auth::get_authenticated_cookie_args("https://www.youtube.com");
+    if !auth_cookie_args.is_empty() {
+        for arg in &auth_cookie_args {
+            cmd.arg(arg);
+        }
+    } else {
+        for arg in cookies_args(cookies_from_browser) {
+            cmd.arg(arg);
+        }
     }
     cmd.arg("--");
     cmd.arg(&search_term);

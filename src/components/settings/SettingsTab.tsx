@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import {
+    AlertCircle,
     Check,
     Clock,
     Copy,
@@ -10,19 +11,24 @@ import {
     Globe,
     KeyRound,
     Loader2,
+    LogIn,
+    Plus,
     RefreshCw,
     Shield,
     Sliders,
     Sparkles,
+    Trash2,
     Volume1,
     Volume2,
     VolumeX,
     X,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { SettingsSection } from "../common/SettingsSection";
+import type { SessionStatus } from "../../types";
 import { SettingRow, SettingToggle } from "../common/SettingRow";
 import { ThemeDropdown } from "../common/ThemeDropdown";
 import type { TranslationKey } from "../../lib/i18n";
@@ -293,10 +299,90 @@ export function SettingsTab({
         { id: "downloads", label: "Downloads & Folders", icon: Download },
         { id: "connection", label: "Connection & Limits", icon: FastForward },
         { id: "equalizer", label: "Sound & Equalizer", icon: Volume2 },
-        { id: "accounts", label: "Accounts", icon: KeyRound },
+        { id: "accounts", label: "Accounts & Sessions", icon: KeyRound },
         { id: "advanced", label: "Advanced & Engine", icon: Cpu },
         { id: "about", label: "About & Roadmap", icon: Shield },
     ];
+
+    // In-App Authentication & Session Management
+    const [sessions, setSessions] = useState<SessionStatus[]>([]);
+    const [activeLoginSite, setActiveLoginSite] = useState<string | null>(null);
+    const [isSavingSession, setIsSavingSession] = useState(false);
+    const [isOpeningLogin, setIsOpeningLogin] = useState(false);
+    const [customSiteModalOpen, setCustomSiteModalOpen] = useState(false);
+    const [customSiteName, setCustomSiteName] = useState("");
+    const [customSiteUrl, setCustomSiteUrl] = useState("");
+    const [authFeedback, setAuthFeedback] = useState<string | null>(null);
+
+    const loadSessions = async () => {
+        try {
+            const list = await invoke<SessionStatus[]>("get_all_sessions");
+            setSessions(list);
+        } catch (err) {
+            console.error("Failed to load sessions:", err);
+        }
+    };
+
+    useEffect(() => {
+        if (activeSection === "accounts") {
+            loadSessions();
+        }
+    }, [activeSection]);
+
+    useEffect(() => {
+        let unlisten: (() => void) | null = null;
+        listen<SessionStatus>("auth-session-updated", (event) => {
+            loadSessions();
+            if (activeLoginSite && activeLoginSite === event.payload.site) {
+                setActiveLoginSite(null);
+                setAuthFeedback(`Session for ${event.payload.site} successfully saved (${event.payload.cookie_count} cookies).`);
+            }
+        }).then((fn) => {
+            unlisten = fn;
+        });
+
+        return () => {
+            if (unlisten) unlisten();
+        };
+    }, [activeLoginSite]);
+
+    const handleSignIn = async (site: string, customUrl?: string) => {
+        setIsOpeningLogin(true);
+        setAuthFeedback(null);
+        try {
+            await invoke("open_in_app_login", { site, customUrl: customUrl || null });
+            setActiveLoginSite(site);
+            setAuthFeedback(`Login window opened for ${site}. Complete login, then close the window or click "Finish & Save Session".`);
+        } catch (err: any) {
+            setAuthFeedback(`Failed to open login window: ${err}`);
+        } finally {
+            setIsOpeningLogin(false);
+        }
+    };
+
+    const handleSaveSession = async (site: string) => {
+        setIsSavingSession(true);
+        try {
+            const status = await invoke<SessionStatus>("save_session_cookies", { site });
+            await loadSessions();
+            setActiveLoginSite(null);
+            setAuthFeedback(`Session saved for ${site}! ${status.cookie_count} cookies securely encrypted.`);
+        } catch (err: any) {
+            setAuthFeedback(`Failed to save session cookies: ${err}`);
+        } finally {
+            setIsSavingSession(false);
+        }
+    };
+
+    const handleClearSession = async (site: string) => {
+        try {
+            await invoke("clear_session", { site });
+            await loadSessions();
+            setAuthFeedback(`Session cleared for ${site}.`);
+        } catch (err: any) {
+            setAuthFeedback(`Failed to clear session: ${err}`);
+        }
+    };
 
     const [customPresets, setCustomPresets] = useState<EqPreset[]>(() => getCustomEqPresets());
     const [customPresetName, setCustomPresetName] = useState("");
@@ -1146,45 +1232,370 @@ export function SettingsTab({
                 </div>
             )}
 
-            {/* TAB: ACCOUNTS & AUTHENTICATION */}
+            {/* TAB: ACCOUNTS & SESSIONS */}
             {activeSection === "accounts" && (
                 <div className="space-y-6 animate-in fade-in duration-fast">
-                    <SettingsSection title="Accounts & Browser Session" icon={<KeyRound size={16} />}>
+                    <SettingsSection title="Accounts & Sessions" icon={<KeyRound size={16} />}>
                         <div className="p-3.5 bg-surface-2/60 rounded-xl border border-border-subtle text-caption text-secondary space-y-1.5">
-                            <p className="font-semibold text-primary">Public Videos vs. Authenticated Media</p>
+                            <p className="font-semibold text-primary">In-App Authentication (Cookie Sessions)</p>
                             <p>
-                                By default, Devizee downloads all public videos with zero cookies, no tracking, and zero account dependencies.
+                                Sign in directly within Devizee to download private, age-restricted, or member-only media without touching external browser databases or risking DPAPI locks.
                             </p>
                             <p>
-                                If a video requires sign-in (such as YouTube age-gating, private links, or Instagram/TikTok accounts),
-                                select your logged-in browser below. Devizee will access your session cookies on-demand for that platform.
+                                Sessions are stored in Netscape cookie format at <code className="text-xs bg-surface-3 px-1.5 py-0.5 rounded text-primary">%LOCALAPPDATA%\Devizee\cookies\&lt;site&gt;.txt</code> and encrypted with Windows EFS.
                             </p>
                         </div>
 
-                        <SettingRow
-                            title="Browser Session for Accounts & Age Verification"
-                            desc="Select the browser where you are logged into YouTube, Instagram, TikTok, or Twitter/X. Leave Disabled for public videos."
-                        >
-                            <select
-                                value={settings.cookiesFromBrowser || "none"}
-                                onChange={(e) => updateSetting("cookiesFromBrowser", e.target.value)}
-                                className="bg-surface-2 border border-border-subtle rounded-md px-3 py-1.5 text-caption font-semibold outline-none text-primary cursor-pointer"
-                            >
-                                <option value="none">Disabled / Public Only (Default)</option>
-                                <option value="chrome">Google Chrome</option>
-                                <option value="edge">Microsoft Edge</option>
-                                <option value="firefox">Mozilla Firefox</option>
-                                <option value="brave">Brave Browser</option>
-                                <option value="opera">Opera</option>
-                                <option value="vivaldi">Vivaldi</option>
-                            </select>
-                        </SettingRow>
+                        {/* Active Login Prompt Banner */}
+                        {activeLoginSite && (
+                            <div className="p-4 bg-accent/10 border border-accent/30 rounded-xl space-y-3 animate-in fade-in">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2 text-accent font-semibold text-caption">
+                                        <Loader2 className="animate-spin" size={16} />
+                                        <span>Sign-In Window Active for {activeLoginSite.toUpperCase()}</span>
+                                    </div>
+                                    <button
+                                        onClick={() => setActiveLoginSite(null)}
+                                        className="text-tertiary hover:text-primary transition"
+                                    >
+                                        <X size={16} />
+                                    </button>
+                                </div>
+                                <p className="text-xs text-secondary">
+                                    A dedicated login browser window is open. Complete your login there. When finished, simply close that window or click the button below to extract and encrypt your session cookies.
+                                </p>
+                                <div className="flex items-center gap-3 pt-1">
+                                    <button
+                                        disabled={isSavingSession}
+                                        onClick={() => handleSaveSession(activeLoginSite)}
+                                        className="flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50"
+                                    >
+                                        {isSavingSession ? <Loader2 className="animate-spin" size={14} /> : <Check size={14} />}
+                                        Finish &amp; Save Session
+                                    </button>
+                                    <button
+                                        onClick={() => setActiveLoginSite(null)}
+                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-secondary border border-border-subtle transition"
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            </div>
+                        )}
 
-                        <div className="p-3 rounded-lg bg-surface-2/40 border border-border-subtle text-[11px] text-tertiary">
-                            <p className="font-semibold text-secondary">Tip for Windows Chrome users:</p>
-                            <p>
-                                Chrome on Windows locks its cookie database when open. If a download prompts for sign-in while Chrome is active, using Microsoft Edge or Firefox avoids database locking.
-                            </p>
+                        {/* Feedback Banner */}
+                        {authFeedback && !activeLoginSite && (
+                            <div className="p-3 bg-surface-2/80 border border-border-subtle rounded-lg flex items-center justify-between text-xs text-secondary">
+                                <span>{authFeedback}</span>
+                                <button onClick={() => setAuthFeedback(null)} className="text-tertiary hover:text-primary">
+                                    <X size={14} />
+                                </button>
+                            </div>
+                        )}
+
+                        {/* Platform Session Cards */}
+                        <div className="space-y-3 pt-2">
+                            {/* 1. YouTube */}
+                            {(() => {
+                                const s = sessions.find((x) => x.site === "youtube");
+                                const isAuth = !!s?.is_authenticated && !s?.is_expired;
+                                const isExp = !!s?.is_expired;
+                                return (
+                                    <div className="p-4 bg-surface-2/50 rounded-xl border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-border-focus transition">
+                                        <div className="flex items-start gap-3.5">
+                                            <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 shrink-0">
+                                                <KeyRound size={20} />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <div className="flex items-center gap-2.5">
+                                                    <span className="font-semibold text-primary text-sm">YouTube</span>
+                                                    {isAuth && (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                                            <Check size={11} /> Signed In ({s?.cookie_count} cookies)
+                                                        </span>
+                                                    )}
+                                                    {isExp && (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                                                            <AlertCircle size={11} /> Session Expired
+                                                        </span>
+                                                    )}
+                                                    {!isAuth && !isExp && (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface-3 text-tertiary border border-border-subtle">
+                                                            Not Signed In
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-secondary">
+                                                    Access age-restricted, private videos, and channel membership content via Google Account.
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                                            {activeLoginSite === "youtube" ? (
+                                                <button
+                                                    onClick={() => handleSaveSession("youtube")}
+                                                    disabled={isSavingSession}
+                                                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
+                                                >
+                                                    {isSavingSession ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />}
+                                                    Save Session
+                                                </button>
+                                            ) : isAuth ? (
+                                                <>
+                                                    <button
+                                                        onClick={() => handleSignIn("youtube")}
+                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-primary border border-border-subtle transition"
+                                                    >
+                                                        Re-login
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleClearSession("youtube")}
+                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition"
+                                                    >
+                                                        Sign Out
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <button
+                                                    onClick={() => handleSignIn("youtube")}
+                                                    disabled={isOpeningLogin}
+                                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition"
+                                                >
+                                                    <LogIn size={13} /> Sign In
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            {/* 2. Coursera */}
+                            {(() => {
+                                const s = sessions.find((x) => x.site === "coursera");
+                                const isAuth = !!s?.is_authenticated && !s?.is_expired;
+                                const isExp = !!s?.is_expired;
+                                return (
+                                    <div className="p-4 bg-surface-2/50 rounded-xl border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-border-focus transition">
+                                        <div className="flex items-start gap-3.5">
+                                            <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
+                                                <Globe size={20} />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <div className="flex items-center gap-2.5">
+                                                    <span className="font-semibold text-primary text-sm">Coursera</span>
+                                                    {isAuth && (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                                            <Check size={11} /> Signed In ({s?.cookie_count} cookies)
+                                                        </span>
+                                                    )}
+                                                    {isExp && (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                                                            <AlertCircle size={11} /> Session Expired
+                                                        </span>
+                                                    )}
+                                                    {!isAuth && !isExp && (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface-3 text-tertiary border border-border-subtle">
+                                                            Not Signed In
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-secondary">
+                                                    Download enrolled video courses, paid lectures, and private educational resources.
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                                            {activeLoginSite === "coursera" ? (
+                                                <button
+                                                    onClick={() => handleSaveSession("coursera")}
+                                                    disabled={isSavingSession}
+                                                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
+                                                >
+                                                    {isSavingSession ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />}
+                                                    Save Session
+                                                </button>
+                                            ) : isAuth ? (
+                                                <>
+                                                    <button
+                                                        onClick={() => handleSignIn("coursera")}
+                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-primary border border-border-subtle transition"
+                                                    >
+                                                        Re-login
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleClearSession("coursera")}
+                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition"
+                                                    >
+                                                        Sign Out
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <button
+                                                    onClick={() => handleSignIn("coursera")}
+                                                    disabled={isOpeningLogin}
+                                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition"
+                                                >
+                                                    <LogIn size={13} /> Sign In
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            {/* 3. Custom Site Sessions */}
+                            {sessions
+                                .filter((x) => x.site !== "youtube" && x.site !== "coursera")
+                                .map((s) => {
+                                    const isAuth = !!s?.is_authenticated && !s?.is_expired;
+                                    const isExp = !!s?.is_expired;
+                                    return (
+                                        <div
+                                            key={s.site}
+                                            className="p-4 bg-surface-2/50 rounded-xl border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-border-focus transition"
+                                        >
+                                            <div className="flex items-start gap-3.5">
+                                                <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shrink-0">
+                                                    <Globe size={20} />
+                                                </div>
+                                                <div className="space-y-1">
+                                                    <div className="flex items-center gap-2.5">
+                                                        <span className="font-semibold text-primary text-sm capitalize">{s.site}</span>
+                                                        {isAuth && (
+                                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                                                <Check size={11} /> Signed In ({s.cookie_count} cookies)
+                                                            </span>
+                                                        )}
+                                                        {isExp && (
+                                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                                                                <AlertCircle size={11} /> Session Expired
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <p className="text-xs text-secondary font-mono truncate max-w-sm">
+                                                        {s.file_path}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                                                {activeLoginSite === s.site ? (
+                                                    <button
+                                                        onClick={() => handleSaveSession(s.site)}
+                                                        disabled={isSavingSession}
+                                                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
+                                                    >
+                                                        {isSavingSession ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />}
+                                                        Save Session
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        onClick={() => handleClearSession(s.site)}
+                                                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition"
+                                                    >
+                                                        <Trash2 size={12} /> Remove
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+
+                            {/* 4. Custom Site Modal / Expandable Card */}
+                            <div className="p-4 bg-surface-2/30 rounded-xl border border-dashed border-border-subtle hover:border-border-focus transition space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2 text-sm font-semibold text-primary">
+                                        <Globe size={16} className="text-purple-400" />
+                                        <span>Custom Site</span>
+                                    </div>
+                                    <button
+                                        onClick={() => setCustomSiteModalOpen(!customSiteModalOpen)}
+                                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface-2 hover:bg-surface-3 text-primary border border-border-subtle transition"
+                                    >
+                                        <Plus size={14} />
+                                        {customSiteModalOpen ? "Close Form" : "Add Custom Site"}
+                                    </button>
+                                </div>
+                                <p className="text-xs text-secondary">
+                                    Authenticate any video website requiring an account login (such as Vimeo, Udemy, Soundcloud, or educational portals).
+                                </p>
+
+                                {customSiteModalOpen && (
+                                    <div className="pt-3 border-t border-border-subtle space-y-3 animate-in fade-in">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-semibold text-secondary">Site Identifier (e.g. vimeo, soundcloud)</label>
+                                                <input
+                                                    type="text"
+                                                    placeholder="vimeo"
+                                                    value={customSiteName}
+                                                    onChange={(e) => setCustomSiteName(e.target.value)}
+                                                    className="w-full bg-surface-2 border border-border-subtle rounded-md px-3 py-1.5 text-caption font-semibold outline-none text-primary"
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-semibold text-secondary">Login URL (must begin with https://)</label>
+                                                <input
+                                                    type="url"
+                                                    placeholder="https://vimeo.com/log_in"
+                                                    value={customSiteUrl}
+                                                    onChange={(e) => setCustomSiteUrl(e.target.value)}
+                                                    className="w-full bg-surface-2 border border-border-subtle rounded-md px-3 py-1.5 text-caption font-semibold outline-none text-primary"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center justify-end gap-2 pt-1">
+                                            <button
+                                                disabled={!customSiteName.trim() || !customSiteUrl.trim() || isOpeningLogin}
+                                                onClick={() => {
+                                                    const key = customSiteName.trim().toLowerCase();
+                                                    handleSignIn(key, customSiteUrl.trim());
+                                                    setCustomSiteModalOpen(false);
+                                                }}
+                                                className="flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition disabled:opacity-50 cursor-pointer"
+                                            >
+                                                <LogIn size={13} />
+                                                Open Login Window
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Security Architecture Box */}
+                        <div className="p-3.5 rounded-xl bg-surface-2/40 border border-border-subtle text-caption space-y-1.5">
+                            <div className="flex items-center gap-2 font-semibold text-primary">
+                                <Shield size={14} className="text-emerald-400" />
+                                <span>Security &amp; Encryption Guarantee</span>
+                            </div>
+                            <ul className="list-disc list-inside space-y-1 text-xs text-secondary pl-1">
+                                <li><strong>Zero Passwords Stored:</strong> Devizee only extracts HTTP session cookies directly from WebView memory. Passwords are never seen or captured.</li>
+                                <li><strong>Windows EFS Encryption:</strong> Cookie jars are written to <code className="text-primary font-mono">%LOCALAPPDATA%\Devizee\cookies\&lt;site&gt;.txt</code> and encrypted on disk using Windows Encrypted File System.</li>
+                                <li><strong>User-Level Access Restriction:</strong> Strict DACL permissions restrict read/write access solely to current Windows user <code className="text-primary font-mono">%USERNAME%</code>.</li>
+                                <li><strong>No Database Locking:</strong> Dedicated per-site cookie files prevent Chrome and Edge SQLite file locking errors.</li>
+                            </ul>
+                        </div>
+
+                        {/* Optional Legacy Browser Session Fallback */}
+                        <div className="pt-2 border-t border-border-subtle">
+                            <SettingRow
+                                title="Legacy Browser Session Fallback (Optional)"
+                                desc="Optionally read cookies directly from an installed local browser if you prefer not to use in-app WebView authentication."
+                            >
+                                <select
+                                    value={settings.cookiesFromBrowser || "none"}
+                                    onChange={(e) => updateSetting("cookiesFromBrowser", e.target.value)}
+                                    className="bg-surface-2 border border-border-subtle rounded-md px-3 py-1.5 text-caption font-semibold outline-none text-primary cursor-pointer"
+                                >
+                                    <option value="none">Disabled (In-App Sessions Active)</option>
+                                    <option value="chrome">Google Chrome</option>
+                                    <option value="edge">Microsoft Edge</option>
+                                    <option value="firefox">Mozilla Firefox</option>
+                                    <option value="brave">Brave Browser</option>
+                                    <option value="opera">Opera</option>
+                                    <option value="vivaldi">Vivaldi</option>
+                                </select>
+                            </SettingRow>
                         </div>
                     </SettingsSection>
                 </div>

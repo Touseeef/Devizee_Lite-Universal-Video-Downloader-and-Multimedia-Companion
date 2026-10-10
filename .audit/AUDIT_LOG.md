@@ -250,3 +250,37 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Commit**: `0106704` on branch `pre-release-sprint`.
 
 
+# Pre-Release Sprint (Part 2: In-App Authentication & Session Management)
+
+## Completed Implementations
+1. **Tauri WebView In-App Authentication (`auth.rs`)**:
+   - Implemented `open_in_app_login` using Tauri 2 `WebviewWindowBuilder` with dedicated responsive window dimensions (`960x720`) and desktop Chrome user agent (`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36`).
+   - Supports preconfigured login endpoints for **YouTube** (`https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/`) and **Coursera** (`https://www.coursera.org/?authMode=login`), alongside customizable endpoints for any **Custom Site**.
+2. **WebView Cookie Extraction & Netscape Serialization**:
+   - Utilized Tauri's native `win.cookies()` API to retrieve session cookies.
+   - Automatically hooks into `WindowEvent::CloseRequested` to persist cookies on window exit, or via explicit user confirmation (`save_session_cookies`).
+   - Serializes extracted cookies into standard 7-field Netscape HTTP Cookie Jar format with proper `#HttpOnly_` prefixes and boolean subdomain flags.
+3. **Encrypted Storage & Windows User Isolation**:
+   - Cookies are saved to `%LOCALAPPDATA%\Devizee\cookies\<site>.txt`.
+   - Applied Windows DACL permission restriction via `icacls "%USERNAME%:F"` with inheritance stripping (`/inheritance:r`), ensuring only the active Windows user can access the file.
+   - Applied Windows Encrypted File System (`EncryptFileW`) for NTFS at-rest file encryption.
+   - No passwords or credentials are ever captured or saved; only HTTP session cookies are retained.
+4. **Targeted Cookie Passing to yt-dlp**:
+   - In `metadata.rs` (`fetch_video_info`, `fetch_playlist_info`, `search_youtube`, `get_video_stream_url`) and `download.rs` (`start_download`), URLs are mapped to their respective site session.
+   - If the user possesses an authenticated session for that platform, Devizee passes `--cookies "%LOCALAPPDATA%\Devizee\cookies\<site>.txt"` to yt-dlp. If not authenticated, 0 cookies are passed.
+5. **Session Expiry Logging & Re-login Prompts**:
+   - Proactive expiration verification checks Netscape expiry timestamps against epoch time.
+   - Reactive expiry detection catches platform auth challenges (`AUTH_REQUIRED`, login gates, 401 Unauthorized), logs `[Devizee Auth] Session for site '<site>' has expired or is invalid. Prompting user to re-login.`, and surfaces `"auth_expired"` with a friendly prompt directing the user to Settings > Accounts & Sessions.
+6. **Frontend "Accounts & Sessions" Settings Section**:
+   - Replaced old browser selection tab with interactive "Accounts & Sessions" section.
+   - Added dedicated cards for **YouTube**, **Coursera**, and **Custom Site** showing real-time authentication status, cookie counts, expiration alerts, and "Sign In", "Re-login", "Sign Out", and "Save Session" controls.
+   - Real-time reactivity powered by `@tauri-apps/api/event` listener for `"auth-session-updated"`.
+   - Added active login window banner and security architecture documentation.
+
+## Verification & Status
+- **Cargo Check**: Passed (Code 0).
+- **Cargo Clippy (`-D warnings`)**: Passed (Code 0, 0 warnings).
+- **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors).
+- **Branch**: `pre-release-sprint`.
+
+

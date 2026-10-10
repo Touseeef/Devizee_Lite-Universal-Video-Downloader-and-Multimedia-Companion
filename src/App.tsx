@@ -2014,8 +2014,10 @@ function detectAudioMime(arr: Uint8Array): string {
       const lower = errStr.toLowerCase();
       if (errStr.includes("DRM_PROTECTED")) {
         setFetchError("DRM_PROTECTED: This media or streaming platform uses hardware-level DRM encryption (Widevine / PlayReady). Devizee complies with copyright standards and cannot download from subscription streaming services.");
+      } else if (errStr.startsWith("AUTH_EXPIRED:") || errStr.includes("AUTH_EXPIRED")) {
+        setFetchError("AUTH_EXPIRED: Your session has expired. Please go to Settings > Accounts & Sessions to re-login.");
       } else if (errStr.startsWith("AUTH_REQUIRED:") || errStr.includes("AUTH_REQUIRED") || lower.includes("sign in to confirm") || lower.includes("login required") || lower.includes("requires login") || lower.includes("private video") || lower.includes("account login required")) {
-        setFetchError("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts to Sign In.");
+        setFetchError("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts & Sessions to Sign In.");
       } else if (lower.includes("unable to extract") || lower.includes("update extraction engine") || lower.includes("nsig extraction") || lower.includes("js player")) {
         setFetchError("Update extraction engine: video platform format changed. Please update the engine in Settings.");
       } else if (lower.includes("no space") || lower.includes("disk full")) {
@@ -2980,18 +2982,22 @@ function detectAudioMime(arr: Uint8Array): string {
 
                   <button
                     onClick={() => {
+                      setActiveTab("settings");
+                      window.dispatchEvent(new CustomEvent("devizee-navigate-settings", { detail: { section: "accounts" } }));
+                    }}
+                    className="px-3 py-1.5 rounded-md bg-accent hover:bg-accent-hover text-white text-caption font-semibold transition-all flex items-center gap-1.5 ml-auto cursor-pointer"
+                  >
+                    <KeyRound size={13} />
+                    Open Accounts &amp; Sessions
+                  </button>
+                  <button
+                    onClick={() => {
                       if (url) openUrl(url).catch(() => {});
                     }}
-                    className="px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-elevated border border-border-subtle text-secondary hover:text-primary text-caption font-medium transition-colors flex items-center gap-1.5 ml-auto"
+                    className="px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-elevated border border-border-subtle text-secondary hover:text-primary text-caption font-medium transition-colors flex items-center gap-1.5"
                   >
                     <ExternalLink size={13} />
                     Open in Browser
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("settings")}
-                    className="px-3 py-1.5 rounded-md text-caption text-muted hover:text-secondary font-medium transition-colors underline"
-                  >
-                    Settings
                   </button>
                 </div>
               </div>

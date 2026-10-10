@@ -107,7 +107,8 @@ pub(crate) fn friendly_user_error(error_code: &str) -> &'static str {
     match error_code {
         "disk_full" => "Not enough disk space. Please free up space on your drive or select a different download folder.",
         "cookie_locked" => "Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session' in Settings.",
-        "auth_required" => "This video requires you to be signed in. Go to Settings > Accounts to Sign In.",
+        "auth_required" => "This video requires you to be signed in. Go to Settings > Accounts & Sessions to Sign In.",
+        "auth_expired" => "Your session has expired. Please go to Settings > Accounts & Sessions to re-login.",
         "engine_update_required" => "Update extraction engine: video platform format changed. Please update the engine in Settings.",
         "unavailable" => "This video is unavailable, private, or has been removed by the platform.",
         "network_timeout" => "Network timeout. Please check your internet connection and try again.",
@@ -763,6 +764,8 @@ pub async fn start_download(
 
     let download_dir_clone = download_dir.clone();
     let url_clone = crate::metadata::sanitize_media_url_for_metadata(&url);
+    let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&url_clone);
+    let has_auth_cookies = !auth_cookie_args.is_empty();
     let cookies_clone = cookies_from_browser.clone();
     let allow_insecure_ssl_clone = allow_insecure_ssl;
     let title_clone = title.clone();
@@ -918,9 +921,15 @@ pub async fn start_download(
                 cmd.args(["-P", &format!("temp:{}", tp.to_string_lossy())]);
             }
 
-            // Cookies from browser (opt-in auth for age-restricted / bot-detected videos)
-            for arg in cookies_args(active_cookies.clone()) {
-                cmd.arg(arg);
+            // Cookies: use authenticated in-app session if available, else browser cookies fallback
+            if has_auth_cookies {
+                for arg in &auth_cookie_args {
+                    cmd.arg(arg);
+                }
+            } else {
+                for arg in cookies_args(active_cookies.clone()) {
+                    cmd.arg(arg);
+                }
             }
 
         if is_audio_only {
@@ -1936,7 +1945,26 @@ pub async fn start_download(
                 )
             } else {
                 let code = categorize_error(&logs);
-                (code, friendly_user_error(code).to_string())
+                let is_auth_fail = code == "auth_required"
+                    || logs_lower.contains("login required")
+                    || logs_lower.contains("sign in to confirm")
+                    || logs_lower.contains("private video")
+                    || logs_lower.contains("401 unauthorized");
+
+                if has_auth_cookies && is_auth_fail {
+                    if let Some(site) = crate::auth::get_site_for_url(&url_clone) {
+                        eprintln!(
+                            "[Devizee Auth] Session for site '{}' has expired or is invalid. Prompting user to re-login.",
+                            site
+                        );
+                    }
+                    (
+                        "auth_expired",
+                        friendly_user_error("auth_expired").to_string(),
+                    )
+                } else {
+                    (code, friendly_user_error(code).to_string())
+                }
             };
 
             log_download_error(&app_clone, &task_id_clone, &url_clone, error_code, &logs);

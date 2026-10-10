@@ -8,6 +8,7 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
 
+pub mod auth;
 pub mod bridge;
 pub(crate) mod db;
 pub mod download;
@@ -1317,7 +1318,16 @@ pub fn run() {
             update_tray_status,
             get_db_settings,
             save_db_setting,
+            auth::open_in_app_login,
+            auth::save_session_cookies,
+            auth::get_session_status,
+            auth::get_all_sessions,
+            auth::clear_session,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
+
+
+
