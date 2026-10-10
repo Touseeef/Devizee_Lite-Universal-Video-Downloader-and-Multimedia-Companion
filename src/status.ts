@@ -137,5 +137,5 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   disk_full: "Not enough disk space to complete this download.",
   verification_failed: "The downloaded file stream failed an integrity check. Try again.",
   spawn_failed: "Devizee's download engine failed to start. Try restarting the app.",
-  unknown: "Download failed. Check the logs or update the engine if the issue persists.",
+  unknown: "Download failed. Update the engine if the issue persists.",
 };

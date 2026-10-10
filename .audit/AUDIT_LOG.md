@@ -524,3 +524,94 @@ Executed at 2026-10-11 00:27:00+05:00 on branch `pre-release-sprint`.
 - **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
 - **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors, bundled cleanly).
 - **Protocol Rule**: `devizee-extension/` directory 100% untouched.
+
+---
+
+# Devizee Audit Log (Critical Sprint Fix #2)
+
+Executed at 2026-10-11 02:22:00+05:00 on branch `pre-release-sprint`.
+
+## Issues Resolved
+
+### 1. Age-Restricted Auth Fails After WebView Sign-In (YouTube)
+- **Root Cause**:
+  YouTube authentication and age verification require authentication cookies from `.google.com` (`SID`, `SSID`, `HSID`, `SAPISID`, `__Secure-1PSID`), not only `.youtube.com`. `write_netscape_cookies` previously missed Google cookies during extraction, and yt-dlp was not using player clients that bypass web consent walls.
+- **Remediation**:
+  1. In `src-tauri/src/auth.rs`, implemented `merge_google_cookies_into_youtube` to merge `.google.com` cookies into `youtube.txt`.
+  2. In `src-tauri/src/auth.rs` (`check_session_status`), verified YouTube sessions by checking for `SID`/`SSID`/`SAPISID` on `.google.com` in addition to `.youtube.com`.
+  3. In `src-tauri/src/metadata.rs` and `src-tauri/src/download.rs`, added automated retry with `--extractor-args "youtube:player_client=web_safari,tv_embedded;skip=translated_subs,comments"` upon detecting age-restricted error when cookie authentication is present.
+
+### 2. Playlist Active Song Not at Top (Mix Playlists)
+- **Root Cause**:
+  Mix and Radio playlist URLs (`&list=RD...&index=25`) resolve to a dynamic entry list where the hero song is not included in `playlistInfo.entries`.
+- **Remediation**:
+  1. In `src/App.tsx`, pre-fetched the hero song info and injected a synthetic entry at index 0 of `playlistInfo.entries` marked with `isSynthetic: true` if not present in the playlist entries.
+  2. In `src/components/downloads/PlaylistPanel.tsx`, rendered synthetic entries with a "Now Playing" badge.
+
+### 3. Two-Phase Resolution Loading (Frontend)
+- **Root Cause**:
+  Resolution buttons did not reflect the initial probing state or available resolutions for the active media.
+- **Remediation**:
+  1. In `src/components/downloads/VideoCard.tsx`, rendered standard buttons (`1080p`, `720p`, `480p`, `360p`, `Best`, `4K`) in a "probing" state (`opacity-40 cursor-not-allowed pointer-events-none`) with a probing spinner when `videoInfo.video_formats.length === 0`.
+  2. When metadata arrives, enabled available standard resolutions and grayed out unavailable ones (`opacity-30 cursor-not-allowed pointer-events-none`).
+  3. Routed extra formats (such as 2K 1440p) to the "More Resolutions..." dropdown. Verified theme compatibility across all 4 themes.
+
+### 4. Subtitles Landing with Video When Custom Folder Is Set
+- **Root Cause**:
+  Passing `-P subtitle:...` conflicted with yt-dlp path expansion when custom destination folders were used.
+- **Remediation**:
+  1. In `src-tauri/src/download.rs`, removed `-P subtitle:...` and used exclusively `-o "subtitle:{absolute_subs_dir}/%(title)s.%(ext)s"` with resolved absolute path.
+
+### 5. Subtitles Toggle Default ON (Persisted Old Value)
+- **Root Cause**:
+  Cached settings in `localStorage` retained `downloadSubtitles: true` from earlier sessions.
+- **Remediation**:
+  1. In `src/App.tsx`, migrated storage key from `devizee_settings` to `devizee_settings_v2`.
+  2. On migration, deleted `downloadSubtitles` so it re-initializes strictly to `false`. Persisted `false` to SQLite database.
+
+### 6. Hide Intermediate Files During Download
+- **Root Cause**:
+  Intermediate `.part` and staging fragments were visible in user download folders.
+- **Remediation**:
+  1. In `src-tauri/src/download.rs`, set temp staging directory to `{download_dir}/.devizee_tmp/` and passed `-P temp:{download_dir}/.devizee_tmp/`.
+  2. Created the directory before spawn and applied Windows hidden attribute via `attrib +h`.
+  3. Cleaned up `.devizee_tmp` upon download completion.
+
+### 7. Downloads Tab Parenthesis Render Bug
+- **Root Cause**:
+  In `DownloadsTab.tsx`, header counters concatenated nested parentheses resulting in `())(`.
+- **Remediation**:
+  1. Corrected counter placement to render clean `({activeCount} active • {queuedCount} queued • {completedCount} finished)`.
+
+### 8. Remove "View Log for Details" Line
+- **Root Cause**:
+  Error cards and notifications instructed users to check logs for details.
+- **Remediation**:
+  1. In `src-tauri/src/download.rs`, `src/status.ts`, and `src/App.tsx`, stripped log mentions from error strings and notifications.
+
+### 9. Remove Aspect Ratio Button in Multimedia Player
+- **Root Cause**:
+  Aspect ratio toggle caused layout distortion across differing video containers.
+- **Remediation**:
+  1. In `src/components/media/MultimediaTab.tsx`, removed the aspect ratio toggle buttons and hardcoded `object-contain`.
+
+### 10. Media Folder Counts Not Updating with Search
+- **Root Cause**:
+  Folder pills and category filter badges in Multimedia Hub were computed from the full library rather than filtered search results.
+- **Remediation**:
+  1. In `src/components/media/MultimediaTab.tsx`, derived `searchFilteredAllMedia`, `devizeeDownloadsCount`, custom folder counts, `All Media`, `Videos`, and `Audios` counts dynamically from the search query.
+
+### 11. Default Download Location Picker in Dashboard Hero
+- **Root Cause**:
+  Users had no quick mechanism to select recent download destinations directly from the hero card.
+- **Remediation**:
+  1. In `src/components/downloads/VideoCard.tsx`, added a location dropdown next to Destination showing current default, video folder, music folder, recent folders, and "Browse...".
+  2. Persisted selections via `onUpdateSetting("saveFolder", path)` and updated recent folders.
+
+---
+
+## Verification & Build Results
+- **Cargo Check (`src-tauri`)**: Passed (Code 0).
+- **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
+- **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors, built in 6.71s).
+- **Protocol Rule**: `devizee-extension/` directory 100% untouched.

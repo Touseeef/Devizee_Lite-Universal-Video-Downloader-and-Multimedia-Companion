@@ -194,7 +194,64 @@ pub async fn fetch_video_info(
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
     // F-20: 30s timeout so a hung YouTube response can't freeze the UI
-    let output = run_command_with_timeout(cmd, 30, "yt-dlp metadata fetch")?;
+    let mut output = run_command_with_timeout(cmd, 30, "yt-dlp metadata fetch")?;
+
+    if !output.status.success() {
+        let initial_stderr = String::from_utf8_lossy(&output.stderr);
+        let initial_err_lower = initial_stderr.to_lowercase();
+        let is_age_issue = initial_err_lower.contains("age-restricted")
+            || initial_err_lower.contains("age restricted")
+            || initial_err_lower.contains("age verification")
+            || initial_err_lower.contains("sign in to confirm your age");
+
+        let has_cookies = !auth_cookie_args.is_empty() || cookies_from_browser.is_some();
+        if is_age_issue && has_cookies {
+            let mut retry_cmd = Command::new(&yt_dlp_path);
+            retry_cmd.args([
+                "--dump-single-json",
+                "--no-playlist",
+                "--skip-download",
+                "--no-warnings",
+                "--force-ipv4",
+                "--geo-bypass",
+                "--socket-timeout",
+                "30",
+                "--retries",
+                "3",
+                "--compat-options",
+                "no-youtube-unavailable-videos",
+                "--extractor-args",
+                "youtube:player_client=web_safari,tv_embedded",
+                "--js-runtimes",
+                "node",
+            ]);
+
+            if allow_insecure_ssl == Some(true) {
+                retry_cmd.arg("--no-check-certificates");
+            }
+
+            if !auth_cookie_args.is_empty() {
+                for arg in &auth_cookie_args {
+                    retry_cmd.arg(arg);
+                }
+            } else {
+                for arg in cookies_args(cookies_from_browser.clone()) {
+                    retry_cmd.arg(arg);
+                }
+            }
+            retry_cmd.arg("--");
+            retry_cmd.arg(&target_url);
+
+            #[cfg(target_os = "windows")]
+            retry_cmd.creation_flags(0x08000000);
+
+            if let Ok(retry_output) = run_command_with_timeout(retry_cmd, 30, "yt-dlp metadata retry") {
+                if retry_output.status.success() {
+                    output = retry_output;
+                }
+            }
+        }
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

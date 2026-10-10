@@ -130,7 +130,7 @@ export function DownloadsTab({
 
                 <div className="flex items-center gap-2">
                     <span className="text-[11px] font-mono font-semibold px-2.5 py-1.5 rounded-lg bg-surface-2 text-primary border border-border-subtle shadow-2xs">
-                        {activeCount} active • {queuedCount} queued • {completedCount} finished
+                        ({activeCount} active • {queuedCount} queued • {completedCount} finished)
                     </span>
                 </div>
             </div>

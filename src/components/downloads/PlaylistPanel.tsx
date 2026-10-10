@@ -464,6 +464,12 @@ export function PlaylistPanel({
                                                 {entry.title}
                                             </p>
                                             <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                                                {entry.isSynthetic && (
+                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded font-mono bg-accent text-white shadow-2xs shrink-0 flex items-center gap-1">
+                                                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                                                        Now Playing
+                                                    </span>
+                                                )}
                                                 <span className="text-caption text-tertiary text-[11px] whitespace-nowrap">
                                                     {entry.duration_string}
                                                     {(() => {

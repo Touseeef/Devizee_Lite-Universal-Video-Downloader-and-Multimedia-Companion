@@ -115,7 +115,7 @@ pub(crate) fn friendly_user_error(error_code: &str) -> &'static str {
         "network" => "Network connection error. Please check your internet connection and try again.",
         "verification_failed" => "Media file stream integrity verification failed. Please try downloading again.",
         "spawn_failed" => "Failed to start download process. Please restart Devizee.",
-        _ => "Download failed. Please check the logs or update the engine if the issue persists.",
+        _ => "Download failed. Update the engine if the issue persists.",
     }
 }
 
@@ -686,6 +686,17 @@ pub async fn start_download(
         }
     }
 
+    let staging_temp_dir = download_dir.join(".devizee_tmp");
+    let _ = std::fs::create_dir_all(&staging_temp_dir);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("attrib")
+            .args(["+h", staging_temp_dir.to_string_lossy().as_ref()])
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .output();
+    }
+
     let resolved_temp_dir = match temp_dir {
         Some(ref tdir) if !tdir.trim().is_empty() => {
             let tp = PathBuf::from(tdir.trim());
@@ -703,7 +714,7 @@ pub async fn start_download(
             }
             Some(final_tp)
         }
-        _ => None,
+        _ => Some(staging_temp_dir),
     };
 
     let template = filename_template
@@ -885,9 +896,12 @@ pub async fn start_download(
         let _permit = _permit;
         let active_cookies = cookies_clone;
 
-        let download_start_time = std::time::Instant::now();
-        let mut cmd = Command::new(&yt_dlp_path);
-        let progress_template = "DEVIZEE_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|vcodec:%(info.vcodec)s|acodec:%(info.acodec)s|format:%(info.format_id)s|ext:%(info.ext)s";
+        let mut attempt = 0;
+        while attempt < 2 {
+            attempt += 1;
+            let download_start_time = std::time::Instant::now();
+            let mut cmd = Command::new(&yt_dlp_path);
+            let progress_template = "DEVIZEE_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|vcodec:%(info.vcodec)s|acodec:%(info.acodec)s|format:%(info.format_id)s|ext:%(info.ext)s";
 
             let merger_postproc_args = if ext == "mp4" {
                 // NLE / VIDEO EDITOR COMPATIBILITY (Adobe Premiere Pro, DaVinci Resolve, Final Cut):
@@ -927,7 +941,11 @@ pub async fn start_download(
                 "--compat-options",
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
-                "youtube:player_client=web,default;skip=translated_subs,comments",
+                if attempt == 2 {
+                    "youtube:player_client=web_safari,tv_embedded;skip=translated_subs,comments"
+                } else {
+                    "youtube:player_client=web,default;skip=translated_subs,comments"
+                },
                 "--js-runtimes",
                 "node",
                 // W3-8: Network resilience for DASH/HLS multi-fragment downloads.
@@ -1051,7 +1069,12 @@ pub async fn start_download(
             let subs_dir = if let Some(ref s) = subtitles_dir {
                 let trimmed = s.trim();
                 if !trimmed.is_empty() {
-                    std::path::PathBuf::from(trimmed)
+                    let p = std::path::PathBuf::from(trimmed);
+                    if p.is_absolute() {
+                        p
+                    } else {
+                        download_dir.join(p)
+                    }
                 } else if subtitles_in_subfolder.unwrap_or(true) {
                     download_dir.join("subtitles")
                 } else {
@@ -1064,8 +1087,6 @@ pub async fn start_download(
             };
             let _ = std::fs::create_dir_all(&subs_dir);
             cmd.args([
-                "-P",
-                &format!("subtitle:{}", subs_dir.to_string_lossy()),
                 "-o",
                 &format!("subtitle:{}/%(title)s.%(ext)s", subs_dir.to_string_lossy()),
             ]);
@@ -2004,9 +2025,39 @@ pub async fn start_download(
                     None,
                 );
             }
+            let tmp_folder = download_dir_clone.join(".devizee_tmp");
+            if tmp_folder.exists() {
+                let _ = std::fs::remove_dir_all(&tmp_folder);
+            }
+            break;
         } else {
             let logs = error_logs.lock().unwrap().join("\n");
             let logs_lower = logs.to_lowercase();
+            let is_age_issue = logs_lower.contains("age-restricted")
+                || logs_lower.contains("age restricted")
+                || logs_lower.contains("age verification")
+                || logs_lower.contains("sign in to confirm your age");
+
+            if attempt == 1 && is_age_issue && (has_auth_cookies || active_cookies.is_some()) {
+                eprintln!("[Devizee] Age-restricted error detected with auth session, retrying once with web_safari,tv_embedded...");
+                let _ = app_clone.emit(
+                    "download-progress",
+                    DownloadProgressPayload {
+                        task_id: task_id_clone.clone(),
+                        percent: 0.0,
+                        speed: "Retrying (age-restricted bypass)...".to_string(),
+                        eta: "--".to_string(),
+                        status: DownloadStatus::Starting,
+                        error_code: None,
+                        error: None,
+                        file_path: None,
+                        downloaded_bytes: None,
+                        total_bytes: None,
+                    },
+                );
+                continue;
+            }
+
             let is_cookie_err = active_cookies.is_some()
                 && (logs_lower.contains("could not copy")
                     || logs_lower.contains("cookie database")
@@ -2071,7 +2122,9 @@ pub async fn start_download(
                     Some(&user_error_msg),
                 );
             }
+            break;
         }
+    }
 
         // Checkpoint SQLite WAL log to keep WAL file size bounded
         if let Some(state) = app_clone.try_state::<AppState>() {

@@ -25,7 +25,6 @@ import {
     Repeat1,
     RotateCcw,
     RotateCw,
-    Scaling,
     Search,
     Shuffle,
     SkipBack,
@@ -204,7 +203,6 @@ export function MultimediaTab({
 
     // Queue dismissals state
     const [dismissedQueueIds, setDismissedQueueIds] = useState<Set<string>>(new Set());
-    const [videoFitMode, setVideoFitMode] = useState<"contain" | "cover">("contain");
     const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
     const [isFullWidthVideo, setIsFullWidthVideo] = useState<boolean>(true);
 
@@ -379,19 +377,32 @@ export function MultimediaTab({
         return [...historyCompleted, ...dedupedScanned];
     }, [devizeeDownloadsItems, scannedLocalItems]);
 
+    const searchFilteredAllMedia = useMemo(() => {
+        if (!searchQuery.trim()) return allMediaItems;
+        const q = searchQuery.toLowerCase().trim();
+        return allMediaItems.filter(
+            (m) => m.title.toLowerCase().includes(q) || m.format.toLowerCase().includes(q)
+        );
+    }, [allMediaItems, searchQuery]);
+
+    const devizeeDownloadsCount = useMemo(() => {
+        const devizeeIds = new Set(devizeeDownloadsItems.map((d) => d.id));
+        return searchFilteredAllMedia.filter((m) => devizeeIds.has(m.id)).length;
+    }, [searchFilteredAllMedia, devizeeDownloadsItems]);
+
     const folderFilteredItems = useMemo(() => {
-        if (!selectedFolder) return allMediaItems;
+        if (!selectedFolder) return searchFilteredAllMedia;
         if (selectedFolder === "devizee_downloads") {
             const devizeeIds = new Set(devizeeDownloadsItems.map((d) => d.id));
-            return allMediaItems.filter((m) => devizeeIds.has(m.id));
+            return searchFilteredAllMedia.filter((m) => devizeeIds.has(m.id));
         }
         const normalizedFolder = selectedFolder.replace(/\\/g, "/").toLowerCase();
-        return allMediaItems.filter((m) => {
+        return searchFilteredAllMedia.filter((m) => {
             if (!m.file_path) return false;
             const p = m.file_path.replace(/\\/g, "/").toLowerCase();
             return p.startsWith(normalizedFolder);
         });
-    }, [allMediaItems, selectedFolder, devizeeDownloadsItems]);
+    }, [searchFilteredAllMedia, selectedFolder, devizeeDownloadsItems]);
 
     const videoCount = useMemo(() => {
         return folderFilteredItems.filter((m) => isVideoFormat(m.format)).length;
@@ -410,13 +421,6 @@ export function MultimediaTab({
             items = items.filter((m) => isAudioFormat(m.format));
         }
 
-        if (searchQuery.trim()) {
-            const q = searchQuery.toLowerCase().trim();
-            items = items.filter(
-                (m) => m.title.toLowerCase().includes(q) || m.format.toLowerCase().includes(q)
-            );
-        }
-
         return [...items].sort((a, b) => {
             if (sortBy === "date_desc") return (b.date_added || 0) - (a.date_added || 0);
             if (sortBy === "date_asc") return (a.date_added || 0) - (b.date_added || 0);
@@ -424,7 +428,7 @@ export function MultimediaTab({
             if (sortBy === "title") return a.title.localeCompare(b.title);
             return 0;
         });
-    }, [folderFilteredItems, mediaFilter, searchQuery, sortBy, isVideoFormat, isAudioFormat]);
+    }, [folderFilteredItems, mediaFilter, sortBy, isVideoFormat, isAudioFormat]);
 
     // Media Queue for playback & drawer
     const currentQueue = useMemo(() => {
@@ -1010,7 +1014,7 @@ export function MultimediaTab({
                                 }}
                                 onEnded={handleMediaEnded}
                                 className={`w-full h-full ${isIdle && isPlaying ? "cursor-none" : "cursor-pointer"} transition-all duration-200 ${
-                                    !activeItemIsVideo ? "hidden" : videoFitMode === "cover" ? "object-cover" : "object-contain"
+                                    !activeItemIsVideo ? "hidden" : "object-contain"
                                 }`}
                                 onClick={togglePlayPause}
                             >
@@ -1204,20 +1208,6 @@ export function MultimediaTab({
                                                 </div>
                                             )}
                                         </div>
-                                    )}
-
-                                    {/* Aspect Ratio Toggle (Fit / Fill) */}
-                                    {activeItemIsVideo && !videoError && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setVideoFitMode(videoFitMode === "contain" ? "cover" : "contain")}
-                                            className={`w-8 h-8 rounded-lg ${
-                                                videoFitMode === "cover" ? "bg-accent text-white" : "bg-black/60 hover:bg-black/85 text-white/90"
-                                            } hover:scale-105 active:scale-95 backdrop-blur-md border border-white/20 flex items-center justify-center transition-all duration-200 cursor-pointer shadow-md`}
-                                            title={videoFitMode === "cover" ? "Aspect: Fill Screen (Click for Fit/Letterbox)" : "Aspect: Fit Screen (Click to Fill & remove black bars)"}
-                                        >
-                                            <Scaling size={15} />
-                                        </button>
                                     )}
 
                                     {/* Full-Width / Theater View Toggle */}
@@ -1466,16 +1456,6 @@ export function MultimediaTab({
                                                 title={`Repeat: ${repeatMode}`}
                                             >
                                                 {repeatMode === "one" ? <Repeat1 size={16} /> : <Repeat size={16} />}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => setVideoFitMode(videoFitMode === "contain" ? "cover" : "contain")}
-                                                className={`p-2 rounded-lg transition-colors cursor-pointer ${
-                                                    videoFitMode === "cover" ? "text-accent bg-accent/20" : "text-white/70 hover:text-white hover:bg-white/15"
-                                                }`}
-                                                title={videoFitMode === "cover" ? "Aspect: Fill Screen (Click for Fit/Letterbox)" : "Aspect: Fit Screen (Click to Fill & remove black bars)"}
-                                            >
-                                                <Scaling size={16} />
                                             </button>
                                             <button
                                                 type="button"
@@ -1949,7 +1929,7 @@ export function MultimediaTab({
                                     : "bg-surface-2 text-secondary hover:text-primary hover:bg-surface-3 border-border-subtle"
                             }`}
                         >
-                            All Folders ({allMediaItems.length})
+                            All Folders ({searchFilteredAllMedia.length})
                         </button>
 
                         {/* 2nd Permanent Option: Devizee Downloads */}
@@ -1965,14 +1945,14 @@ export function MultimediaTab({
                             <Download size={13} className={selectedFolder === "devizee_downloads" ? "text-white" : "text-accent"} />
                             <span>Devizee Downloads</span>
                             <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded ${selectedFolder === "devizee_downloads" ? "bg-white/20 text-white" : "bg-surface-3 text-tertiary"}`}>
-                                {devizeeDownloadsItems.length}
+                                {devizeeDownloadsCount}
                             </span>
                         </button>
 
                         {/* 3rd and so on: Custom Folders */}
                         {customFolders.map((folderPath) => {
                             const folderName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
-                            const count = allMediaItems.filter((m) => {
+                            const count = searchFilteredAllMedia.filter((m) => {
                                 if (!m.file_path) return false;
                                 return m.file_path.replace(/\\/g, "/").toLowerCase().startsWith(folderPath.replace(/\\/g, "/").toLowerCase());
                             }).length;
@@ -2025,7 +2005,7 @@ export function MultimediaTab({
                             : "text-secondary hover:text-primary hover:bg-surface-2"
                             }`}
                     >
-                        All Media ({allMediaItems.length})
+                        All Media ({folderFilteredItems.length})
                     </button>
 
                     <button

@@ -37,6 +37,7 @@ export type PlaylistEntry = {
     url: string;
     thumbnail: string;
     duration_string: string;
+    isSynthetic?: boolean;
 };
 
 export type PlaylistInfo = {

@@ -519,15 +519,33 @@ export default function App() {
       cookiesFromBrowser: "none",
     };
 
-    const saved = localStorage.getItem("devizee_settings");
-    if (saved) {
+    const savedV2 = localStorage.getItem("devizee_settings_v2");
+    if (savedV2) {
       try {
-        const parsed = JSON.parse(saved);
+        const parsed = JSON.parse(savedV2);
         return {
           ...defaultSettings,
           ...parsed,
           downloadSubtitles: parsed.downloadSubtitles ?? false,
         };
+      } catch { }
+    }
+
+    // Migration from devizee_settings -> devizee_settings_v2 (Issue 5: re-initialize downloadSubtitles to false)
+    const savedV1 = localStorage.getItem("devizee_settings");
+    if (savedV1) {
+      try {
+        const parsed = JSON.parse(savedV1);
+        delete parsed.downloadSubtitles;
+        const migrated = {
+          ...defaultSettings,
+          ...parsed,
+          downloadSubtitles: false,
+        };
+        localStorage.setItem("devizee_settings_v2", JSON.stringify(migrated));
+        localStorage.removeItem("devizee_settings");
+        invoke("save_db_setting", { key: "downloadSubtitles", value: JSON.stringify(false) }).catch(() => {});
+        return migrated;
       } catch { }
     }
     return defaultSettings;
@@ -540,14 +558,18 @@ export default function App() {
         if (dbSettings && Object.keys(dbSettings).length > 0) {
           setSettings((prev: any) => {
             const merged = { ...prev };
+            const isMigrated = !localStorage.getItem("devizee_settings");
             for (const [k, v] of Object.entries(dbSettings)) {
+              if (k === "downloadSubtitles" && isMigrated && prev.downloadSubtitles === false) {
+                continue;
+              }
               try {
                 merged[k] = JSON.parse(v);
               } catch {
                 merged[k] = v;
               }
             }
-            localStorage.setItem("devizee_settings", JSON.stringify(merged));
+            localStorage.setItem("devizee_settings_v2", JSON.stringify(merged));
             return merged;
           });
         }
@@ -564,7 +586,7 @@ export default function App() {
   const updateSetting = (key: string, val: any) => {
     setSettings((prev: any) => {
       const next = { ...prev, [key]: val };
-      localStorage.setItem("devizee_settings", JSON.stringify(next));
+      localStorage.setItem("devizee_settings_v2", JSON.stringify(next));
       invoke("save_db_setting", { key, value: JSON.stringify(val) }).catch(() => {});
       return next;
     });
@@ -1021,7 +1043,7 @@ export default function App() {
     if (errs > 0) {
       sendNotification({
         title: "Devizee Error",
-        body: errs === 1 ? "1 download failed." : `${errs} downloads failed. View queue for details.`,
+        body: errs === 1 ? "1 download failed." : `${errs} downloads failed.`,
       });
     }
 
@@ -1966,42 +1988,60 @@ function detectAudioMime(arr: Uint8Array): string {
           ? clean
           : `https://www.youtube.com/playlist?list=${listId}`;
 
-        const plPromise = invoke<PlaylistInfo>("fetch_playlist_info", { url: plUrl })
-          .then((plInfo) => {
-            if (thisSeq !== analysisSeqRef.current) return;
-            setPlaylistInfo(plInfo);
-            setShowPlaylistSection(true);
-            // Default select only the active song if user has not yet made a selection
-            setSelectedPlaylistItems((prev) => {
-              if (prev.size > 0) return prev;
-              if (videoId) return new Set([videoId]);
-              if (plInfo.entries.length > 0) return new Set([plInfo.entries[0].id]);
-              return prev;
-            });
-          })
-          .catch((plErr) => {
-            console.error("Playlist error:", plErr);
-          })
-          .finally(() => {
-            if (thisSeq === analysisSeqRef.current) {
-              setIsLoadingPlaylist(false);
-            }
-          });
-
+        let resolvedHeroInfo: VideoInfo | null = null;
         if (videoId) {
           const videoClean = `https://www.youtube.com/watch?v=${videoId}`;
-          const info = await invoke<VideoInfo>("fetch_video_info", {
-            url: videoClean,
-            cookies_from_browser: effectiveBrowser,
-            allow_insecure_ssl: settings.allowInsecureSSL || false,
-          });
-          if (thisSeq !== analysisSeqRef.current) return;
-          setVideoInfo(info);
-          if (info.duration_string && info.duration_string !== "--:--") {
-            setTrimEnd(info.duration_string);
+          try {
+            const info = await invoke<VideoInfo>("fetch_video_info", {
+              url: videoClean,
+              cookies_from_browser: effectiveBrowser,
+              allow_insecure_ssl: settings.allowInsecureSSL || false,
+            });
+            if (thisSeq !== analysisSeqRef.current) return;
+            resolvedHeroInfo = info;
+            setVideoInfo(info);
+            if (info.duration_string && info.duration_string !== "--:--") {
+              setTrimEnd(info.duration_string);
+            }
+          } catch (heroErr) {
+            console.warn("Hero video fetch error in playlist:", heroErr);
           }
         }
-        await plPromise;
+
+        try {
+          const plInfo = await invoke<PlaylistInfo>("fetch_playlist_info", { url: plUrl });
+          if (thisSeq !== analysisSeqRef.current) return;
+
+          // Issue 2: If active hero song is not in playlistInfo.entries (common in Mixes & RD playlists),
+          // inject a synthetic entry at position 0 with the video info.
+          const activeHeroId = resolvedHeroInfo?.id || videoId;
+          if (activeHeroId && !plInfo.entries.some((e) => e.id === activeHeroId)) {
+            const syntheticEntry: PlaylistEntry = {
+              id: activeHeroId,
+              title: resolvedHeroInfo?.title || "Now Playing",
+              url: resolvedHeroInfo?.url || `https://www.youtube.com/watch?v=${activeHeroId}`,
+              thumbnail: resolvedHeroInfo?.thumbnail || `https://i.ytimg.com/vi/${activeHeroId}/hqdefault.jpg`,
+              duration_string: resolvedHeroInfo?.duration_string || "--:--",
+              isSynthetic: true,
+            };
+            plInfo.entries = [syntheticEntry, ...plInfo.entries];
+          }
+
+          setPlaylistInfo(plInfo);
+          setShowPlaylistSection(true);
+          setSelectedPlaylistItems((prev) => {
+            if (prev.size > 0) return prev;
+            if (activeHeroId) return new Set([activeHeroId]);
+            if (plInfo.entries.length > 0) return new Set([plInfo.entries[0].id]);
+            return prev;
+          });
+        } catch (plErr) {
+          console.error("Playlist error:", plErr);
+        } finally {
+          if (thisSeq === analysisSeqRef.current) {
+            setIsLoadingPlaylist(false);
+          }
+        }
       } else if (videoId) {
         const info = await invoke<VideoInfo>("fetch_video_info", {
           url: clean,
@@ -3166,6 +3206,7 @@ function detectAudioMime(arr: Uint8Array): string {
               onClose={resetInput}
               t={t}
               isAnalyzing={isFetching}
+              onUpdateSetting={updateSetting}
               existingDownloads={
                 videoInfo
                   ? (() => {

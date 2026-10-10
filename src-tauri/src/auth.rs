@@ -161,7 +161,76 @@ pub fn write_netscape_cookies(
         .map_err(|e| format!("Failed to write cookie file: {}", e))?;
 
     secure_cookie_file(&cookie_file);
+    if site.eq_ignore_ascii_case("youtube") {
+        let _ = merge_google_cookies_into_youtube();
+    }
     Ok(written_count)
+}
+
+/// Merges any persistent .google.com authentication cookies from google.txt into youtube.txt.
+pub fn merge_google_cookies_into_youtube() -> Result<(), String> {
+    let cookies_dir = get_cookies_dir();
+    let google_path = cookies_dir.join("google.txt");
+    let youtube_path = cookies_dir.join("youtube.txt");
+
+    if !google_path.exists() {
+        return Ok(());
+    }
+
+    let google_content = std::fs::read_to_string(&google_path)
+        .map_err(|e| format!("Failed to read google.txt: {}", e))?;
+
+    let mut existing_youtube_content = if youtube_path.exists() {
+        std::fs::read_to_string(&youtube_path).unwrap_or_default()
+    } else {
+        "# Netscape HTTP Cookie File\n# http://curl.haxx.se/rfc/cookie_spec.html\n# This is a generated file by Devizee Lite. Do not edit.\n\n".to_string()
+    };
+
+    let mut existing_keys = std::collections::HashSet::new();
+    for line in existing_youtube_content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || (trimmed.starts_with('#') && !trimmed.starts_with("#HttpOnly_")) {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split('\t').collect();
+        if parts.len() >= 7 {
+            existing_keys.insert((parts[0].to_string(), parts[2].to_string(), parts[5].to_string()));
+        }
+    }
+
+    let mut added_lines = Vec::new();
+    for line in google_content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || (trimmed.starts_with('#') && !trimmed.starts_with("#HttpOnly_")) {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split('\t').collect();
+        if parts.len() >= 7 {
+            let domain = parts[0].to_lowercase();
+            if domain.contains("google.com") {
+                let key = (parts[0].to_string(), parts[2].to_string(), parts[5].to_string());
+                if !existing_keys.contains(&key) {
+                    existing_keys.insert(key);
+                    added_lines.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    if !added_lines.is_empty() {
+        if !existing_youtube_content.ends_with('\n') {
+            existing_youtube_content.push('\n');
+        }
+        for line in added_lines {
+            existing_youtube_content.push_str(&line);
+            existing_youtube_content.push('\n');
+        }
+        std::fs::write(&youtube_path, existing_youtube_content.as_bytes())
+            .map_err(|e| format!("Failed to write merged youtube.txt: {}", e))?;
+        secure_cookie_file(&youtube_path);
+    }
+
+    Ok(())
 }
 
 /// Inspects the local Netscape cookie file for a site to determine validity and expiration.
@@ -203,9 +272,11 @@ pub fn check_session_status(site: &str) -> SessionStatus {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
+    let is_youtube = site.eq_ignore_ascii_case("youtube");
     let mut count = 0;
     let mut expirable_count = 0;
     let mut expired_count = 0;
+    let mut has_youtube_auth = false;
 
     for line in content.lines() {
         let line = line.trim();
@@ -215,6 +286,16 @@ pub fn check_session_status(site: &str) -> SessionStatus {
         let parts: Vec<&str> = line.split('\t').collect();
         if parts.len() >= 7 {
             count += 1;
+            let domain = parts[0].to_lowercase();
+            let name = parts[5];
+
+            if is_youtube
+                && (domain.contains("google.com") || domain.contains("youtube.com"))
+                && (name == "SID" || name == "SSID" || name == "SAPISID" || name == "HSID" || name == "__Secure-1PSID")
+            {
+                has_youtube_auth = true;
+            }
+
             if let Ok(exp) = parts[4].parse::<i64>() {
                 if exp > 0 {
                     expirable_count += 1;
@@ -227,6 +308,12 @@ pub fn check_session_status(site: &str) -> SessionStatus {
     }
 
     let is_expired = expirable_count > 0 && expired_count == expirable_count;
+    let is_authenticated = if is_youtube {
+        has_youtube_auth && !is_expired
+    } else {
+        count > 0 && !is_expired
+    };
+
     if is_expired {
         eprintln!(
             "[Devizee Auth] Session for site '{}' has expired. Prompting user to re-login.",
@@ -236,7 +323,7 @@ pub fn check_session_status(site: &str) -> SessionStatus {
 
     SessionStatus {
         site: site.to_string(),
-        is_authenticated: count > 0 && !is_expired,
+        is_authenticated,
         cookie_count: count,
         file_path: cookie_path.to_string_lossy().to_string(),
         is_expired,
