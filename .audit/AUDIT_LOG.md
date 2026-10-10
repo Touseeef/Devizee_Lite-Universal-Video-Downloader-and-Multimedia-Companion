@@ -216,3 +216,37 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
   - `npm run build`: Passed (Code 0)
 - **Feature Checklist**: All 32 features verified working `[X]`.
 
+
+# Pre-Release Sprint (Part 1: Download Engine Fixes for Public Videos)
+
+## Completed Remediations
+1. **Public Zero-Cookies Engine**:
+   - Stripped `--cookies-from-browser` from default commands in `metadata.rs`, `download.rs`, and `App.tsx`.
+   - By default, all public videos download with 0 cookies, eliminating Chrome DPAPI encryption crashes and SQLite database file locks on Windows.
+2. **Fail-Proof Auth Fallback**:
+   - Only when a download or metadata fetch encounters private, login-required, or age-verification challenges does the backend surface: `"This video requires you to be signed in. Go to Settings > Accounts to Sign In."`
+   - Added dedicated `Accounts` tab in `SettingsTab.tsx` with clear browser session selection and Windows Chrome tips.
+3. **Mixed Playlists & Universal Container Remux**:
+   - Added `--remux-video &ext` alongside `--merge-output-format &ext` in `download.rs` so single streams and mixed format items (MP3 + MP4) reliably produce the requested `.mp4` container.
+   - Updated `presetToFormat` in `App.tsx` and presets in `BatchQueuePanel.tsx` with landscape and vertical width fallbacks (`bestvideo[height<=X]+bestaudio/bestvideo[width<=X]+bestaudio/best[height<=X]/best[width<=X]/best`).
+   - Enabled `duplicateAction: "keep_both"` in `handleBatchDownload` to prevent duplicate modal popups from halting bulk downloads.
+4. **Batch Downloader & Audio Preview Fixes**:
+   - TikTok, Dailymotion, and Twitter/X single progressive and vertical stream selectors verified.
+   - In `toggleAudioPreview` (`App.tsx`), immediately cleared `audioRef.current.removeAttribute("src")` and called `.load()`, and enforced `previewingIdRef` race-condition checking so previewing audio never replays previous audio buffers.
+   - Added `--retry-sleep 2` in `download.rs` to prevent YouTube HTTP 429 rate limit errors during batch auto-retries.
+   - Converted `insert_download` in `src-tauri/src/db.rs` to `INSERT OR REPLACE INTO downloads`, resolving the SQLite `UNIQUE constraint failed: downloads.id` error when restarting or auto-retrying tasks.
+   - Added `network_timeout`, `unknown`, and `spawn_failed` to `TRANSIENT_ERROR_CODES` in `App.tsx`.
+5. **.part File Relocation & Lifecycle Cleanup**:
+   - Initialized `newRecord.file_path` with target folder in `handleStartDownload` so retried downloads retain custom folders (such as Desktop).
+   - Expanded `.part` pre-flight resumption checks and post-completion cleanup to sweep `desktop_dir`, `download_dir`, and default `Videos`/`Audio` folders.
+6. **Network Timeout Error Messaging**:
+   - Mapped socket/read/network timeouts to error code `network_timeout` -> `"Network timeout. Please check your internet connection and try again."` across `metadata.rs`, `download.rs`, `status.ts`, and `HistoryItem.tsx`.
+
+## Verification & Status
+- **Extension Files**: Completely untouched (0 modifications to `devizee-extension/`).
+- **Cargo Check**: Passed (Code 0).
+- **Cargo Clippy (`-D warnings`)**: Passed (Code 0, 0 warnings).
+- **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors).
+- **Commit**: `0106704` on branch `pre-release-sprint`.
+
+
