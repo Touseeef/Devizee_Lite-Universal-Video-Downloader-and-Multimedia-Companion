@@ -14,6 +14,11 @@ function ActiveStatusWidgetInner({
     const total = activeCount + queuedCount;
     const isActive = activeCount > 0;
 
+    // Remove redundant "No active downloads" card near AUDIO OUTPUT in sidebar
+    if (total === 0) {
+        return null;
+    }
+
     if (collapsed) {
         return (
             <div

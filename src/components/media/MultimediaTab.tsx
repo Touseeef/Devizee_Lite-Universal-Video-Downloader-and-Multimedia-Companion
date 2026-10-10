@@ -204,7 +204,7 @@ export function MultimediaTab({
     // Queue dismissals state
     const [dismissedQueueIds, setDismissedQueueIds] = useState<Set<string>>(new Set());
     const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
-    const [isFullWidthVideo, setIsFullWidthVideo] = useState<boolean>(true);
+    const [isFullWidthVideo, setIsFullWidthVideo] = useState<boolean>(false);
 
     useEffect(() => {
         if (videoRef.current) videoRef.current.playbackRate = playbackSpeed;
@@ -678,6 +678,8 @@ export function MultimediaTab({
             id: item.id,
             state: "playing",
             source: "multimedia",
+            title: item.title,
+            thumbnail: getItemThumbnail(item) || undefined,
         });
 
         // Suppress any spurious `ended` that fires from the src-change abort
@@ -789,10 +791,24 @@ export function MultimediaTab({
 
         if (isPlaying) {
             element.pause();
-            onNowPlayingChange?.({ type: isVid ? "video" : "audio", id: activePlayingItem.id, state: "paused", source: "multimedia" });
+            onNowPlayingChange?.({
+                type: isVid ? "video" : "audio",
+                id: activePlayingItem.id,
+                state: "paused",
+                source: "multimedia",
+                title: activePlayingItem.title,
+                thumbnail: getItemThumbnail(activePlayingItem) || undefined,
+            });
         } else {
             element.play().catch(() => { });
-            onNowPlayingChange?.({ type: isVid ? "video" : "audio", id: activePlayingItem.id, state: "playing", source: "multimedia" });
+            onNowPlayingChange?.({
+                type: isVid ? "video" : "audio",
+                id: activePlayingItem.id,
+                state: "playing",
+                source: "multimedia",
+                title: activePlayingItem.title,
+                thumbnail: getItemThumbnail(activePlayingItem) || undefined,
+            });
         }
     };
 
@@ -838,6 +854,22 @@ export function MultimediaTab({
             playMediaItem(currentQueue[currentQueue.length - 1]);
         }
     };
+
+    useEffect(() => {
+        const onMediaPrev = () => handlePrev();
+        const onMediaNext = () => handleNext();
+        const onMediaToggle = () => togglePlayPause();
+
+        window.addEventListener("devizee-media-prev", onMediaPrev);
+        window.addEventListener("devizee-media-next", onMediaNext);
+        window.addEventListener("devizee-media-toggle-play", onMediaToggle);
+
+        return () => {
+            window.removeEventListener("devizee-media-prev", onMediaPrev);
+            window.removeEventListener("devizee-media-next", onMediaNext);
+            window.removeEventListener("devizee-media-toggle-play", onMediaToggle);
+        };
+    }, [handlePrev, handleNext, togglePlayPause]);
 
     const handleMediaEnded = () => {
         // Ignore spurious `ended` events that fire during a src transition.

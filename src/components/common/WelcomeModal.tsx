@@ -137,13 +137,22 @@ export function WelcomeModal({
                     <span className="text-[11px] text-tertiary">
                         You can reopen this guide anytime from the <HelpCircle size={12} className="inline mx-0.5 text-accent" /> button.
                     </span>
-                    <button
-                        type="button"
-                        onClick={handleDismiss}
-                        className="px-5 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white font-bold text-caption transition-all shadow-sm cursor-pointer"
-                    >
-                        Get Started
-                    </button>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={handleDismiss}
+                            className="px-3.5 py-2 rounded-xl bg-surface-1 hover:bg-surface-3 border border-border-subtle text-secondary hover:text-primary font-semibold text-caption transition-all cursor-pointer"
+                        >
+                            Skip Tour
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleDismiss}
+                            className="px-5 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white font-bold text-caption transition-all shadow-sm cursor-pointer"
+                        >
+                            Get Started
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>

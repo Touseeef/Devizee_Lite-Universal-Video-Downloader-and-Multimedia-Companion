@@ -1,13 +1,17 @@
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect } from "react";
 import type { RefObject } from "react";
 import {
-    AlertCircle,
     Bookmark,
     Calendar,
+    Check,
     CheckCircle2,
+    ChevronDown,
     Download,
     Film,
     Folder,
+    FolderPlus,
+    History,
+    Info,
     Loader2,
     Maximize2,
     Minimize2,
@@ -27,24 +31,65 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { formatFileSize, formatEstimatedSize, formatSecondsToTime, parseTimeToSeconds } from "../../lib/format";
 import { WaveformVisualizer } from "../common/WaveformVisualizer";
 import { TimeSegmentInput } from "./TimeSegmentInput";
+import { DualRangeSlider } from "./DualRangeSlider";
 import type { DownloadRecord, FormatOption, VideoInfo } from "../../types";
 import type { TranslationKey } from "../../lib/i18n";
 import { attachEqualizerToMedia, ensureAudioContext } from "../../lib/audioContext";
 
-const STANDARD_RESOLUTIONS = ["1080p", "720p", "480p", "360p", "Best", "4K"] as const;
+export interface VideoPresetDef {
+    key: string;
+    label: string;
+    shortLabel: string;
+    res: string;
+}
 
-function matchFormat(std: string, formats: FormatOption[]): FormatOption | undefined {
+export const VIDEO_PRESET_RESOLUTIONS: VideoPresetDef[] = [
+    { key: "1080p", label: "1080p (Full HD)", shortLabel: "1080p", res: "1080p" },
+    { key: "720p", label: "720p (HD)", shortLabel: "720p", res: "720p" },
+    { key: "4K", label: "4K (Ultra HD)", shortLabel: "4K", res: "2160p" },
+    { key: "Best", label: "Best Quality (Auto-Mux)", shortLabel: "Best", res: "max" },
+    { key: "480p", label: "480p", shortLabel: "480p", res: "480p" },
+    { key: "360p", label: "360p", shortLabel: "360p", res: "360p" },
+];
+
+export const STANDARD_AUDIO_FORMATS: FormatOption[] = [
+    { format_id: "bestaudio/best", label: "MP3 (320 kbps)", ext: "mp3", is_audio_only: true, resolution: null, filesize_approx: null },
+    { format_id: "bestaudio/best", label: "M4A (256 kbps AAC)", ext: "m4a", is_audio_only: true, resolution: null, filesize_approx: null },
+    { format_id: "bestaudio/best", label: "FLAC (Lossless)", ext: "flac", is_audio_only: true, resolution: null, filesize_approx: null },
+    { format_id: "bestaudio/best", label: "WAV (Uncompressed)", ext: "wav", is_audio_only: true, resolution: null, filesize_approx: null },
+];
+
+function matchFormat(stdKey: string, formats: FormatOption[]): FormatOption | undefined {
     return formats.find((f) => {
         const res = (f.resolution || "").toLowerCase();
         const lbl = (f.label || "").toLowerCase();
-        if (std === "1080p") return res === "1080p" || lbl.includes("1080p");
-        if (std === "720p") return res === "720p" || lbl.includes("720p");
-        if (std === "480p") return res === "480p" || lbl.includes("480p");
-        if (std === "360p") return res === "360p" || lbl.includes("360p");
-        if (std === "Best") return res === "max" || lbl.includes("best") || lbl.includes("auto-mux");
-        if (std === "4K") return res === "2160p" || lbl.includes("4k") || lbl.includes("2160p");
+        if (stdKey === "1080p") return res === "1080p" || lbl.includes("1080p");
+        if (stdKey === "720p") return res === "720p" || lbl.includes("720p");
+        if (stdKey === "4K") return res === "2160p" || lbl.includes("4k") || lbl.includes("2160p");
+        if (stdKey === "Best") return res === "max" || lbl.includes("best") || lbl.includes("auto-mux");
+        if (stdKey === "480p") return res === "480p" || lbl.includes("480p");
+        if (stdKey === "360p") return res === "360p" || lbl.includes("360p");
         return false;
     });
+}
+
+function getHighestAvailableVideoFormat(formats: FormatOption[]): FormatOption | undefined {
+    if (!formats || formats.length === 0) return undefined;
+    const f4k = matchFormat("4K", formats);
+    if (f4k) return f4k;
+    const f1440 = formats.find(f => (f.resolution || "").includes("1440") || (f.label || "").toLowerCase().includes("1440"));
+    if (f1440) return f1440;
+    const f1080 = matchFormat("1080p", formats);
+    if (f1080) return f1080;
+    const f720 = matchFormat("720p", formats);
+    if (f720) return f720;
+    const f480 = matchFormat("480p", formats);
+    if (f480) return f480;
+    const f360 = matchFormat("360p", formats);
+    if (f360) return f360;
+    const fBest = matchFormat("Best", formats);
+    if (fBest) return fBest;
+    return formats[0];
 }
 
 export type VideoManagerApi = {
@@ -359,20 +404,96 @@ export function VideoCard({
         }
     };
 
+    const [toastMessage, setToastMessage] = useState<string | null>(null);
+    const userRequestedTierRef = useRef<string | null>(null);
+    const [isDestDropdownOpen, setIsDestDropdownOpen] = useState(false);
+    const destDropdownRef = useRef<HTMLDivElement | null>(null);
+
+    // Auto-dismiss toast notification after 6s
     useEffect(() => {
-        if (!selectedFormat && videoInfo.video_formats && videoInfo.video_formats.length > 0) {
-            const defaultFmt = matchFormat("1080p", videoInfo.video_formats)
-                || matchFormat("Best", videoInfo.video_formats)
-                || videoInfo.video_formats[0];
-            if (defaultFmt) {
+        if (!toastMessage) return;
+        const timer = setTimeout(() => setToastMessage(null), 6000);
+        return () => clearTimeout(timer);
+    }, [toastMessage]);
+
+    // Handle outside clicks to close the destination dropdown
+    useEffect(() => {
+        if (!isDestDropdownOpen) return;
+        const handleClickOutside = (e: MouseEvent) => {
+            if (destDropdownRef.current && !destDropdownRef.current.contains(e.target as Node)) {
+                setIsDestDropdownOpen(false);
+            }
+        };
+        window.addEventListener("mousedown", handleClickOutside);
+        return () => window.removeEventListener("mousedown", handleClickOutside);
+    }, [isDestDropdownOpen]);
+
+    // Deliverable 1: Initial format pill selection immediately on URL paste
+    useEffect(() => {
+        if (!selectedFormat) {
+            const def1080 = VIDEO_PRESET_RESOLUTIONS[0]; // 1080p (Full HD)
+            setSelectedFormat({
+                format_id: "preset_1080p",
+                label: def1080.label,
+                ext: "mp4",
+                is_audio_only: false,
+                resolution: def1080.res,
+                filesize_approx: null,
+            });
+        }
+    }, [videoInfo.id]);
+
+    // Deliverable 2 & 3: Background Metadata Sync & Smart Fallback
+    useEffect(() => {
+        const formats = videoInfo.video_formats;
+        if (!formats || formats.length === 0) return;
+
+        // If user explicitly clicked a tier before probing completed (e.g. 4K)
+        if (userRequestedTierRef.current) {
+            const reqKey = userRequestedTierRef.current;
+            const matched = matchFormat(reqKey, formats);
+            if (matched) {
                 setSelectedFormat({
-                    ...defaultFmt,
+                    ...matched,
                     ext: "mp4",
-                    label: defaultFmt.label,
+                    label: matched.label,
+                });
+            } else {
+                // Smart Fallback: requested tier unavailable for this media
+                const highest = getHighestAvailableVideoFormat(formats);
+                if (highest) {
+                    setSelectedFormat({
+                        ...highest,
+                        ext: "mp4",
+                        label: highest.label,
+                    });
+                    const reqDef = VIDEO_PRESET_RESOLUTIONS.find(p => p.key === reqKey);
+                    const reqName = reqDef ? reqDef.shortLabel : reqKey;
+                    setToastMessage(
+                        `Selected ${reqName} unavailable • Automatically downloading highest available: ${highest.label}`
+                    );
+                }
+            }
+            userRequestedTierRef.current = null;
+            return;
+        }
+
+        // If format is currently a placeholder, sync with actual probed formats
+        if (selectedFormat && (selectedFormat.format_id.startsWith("preset_") || selectedFormat.format_id === "best")) {
+            const currentRes = selectedFormat.resolution || "1080p";
+            const matched = formats.find(f => (f.resolution || "").toLowerCase() === currentRes.toLowerCase())
+                || matchFormat("1080p", formats)
+                || matchFormat("Best", formats)
+                || getHighestAvailableVideoFormat(formats);
+            if (matched) {
+                setSelectedFormat({
+                    ...matched,
+                    ext: "mp4",
+                    label: matched.label,
                 });
             }
         }
-    }, [videoInfo.video_formats, selectedFormat, setSelectedFormat]);
+    }, [videoInfo.video_formats, videoInfo.id]);
 
     const [recentFolders, setRecentFolders] = useState<string[]>(() => {
         try {
@@ -393,43 +514,8 @@ export function VideoCard({
             try { localStorage.setItem("devizee_recent_folders", JSON.stringify(next)); } catch {}
             return next;
         });
+        setIsDestDropdownOpen(false);
     };
-
-    const folderOptions = useMemo(() => {
-        const list: { label: string; path: string }[] = [];
-        const seen = new Set<string>();
-
-        if (settings?.saveFolder) {
-            const short = settings.saveFolder.split(/[\\/]/).filter(Boolean).pop() || settings.saveFolder;
-            list.push({ label: `Default (${short})`, path: settings.saveFolder });
-            seen.add(settings.saveFolder.replace(/\\/g, "/").toLowerCase());
-        }
-        if (settings?.videoFolder) {
-            const norm = settings.videoFolder.replace(/\\/g, "/").toLowerCase();
-            if (!seen.has(norm)) {
-                const short = settings.videoFolder.split(/[\\/]/).filter(Boolean).pop() || settings.videoFolder;
-                list.push({ label: `Videos (${short})`, path: settings.videoFolder });
-                seen.add(norm);
-            }
-        }
-        if (settings?.audioFolder) {
-            const norm = settings.audioFolder.replace(/\\/g, "/").toLowerCase();
-            if (!seen.has(norm)) {
-                const short = settings.audioFolder.split(/[\\/]/).filter(Boolean).pop() || settings.audioFolder;
-                list.push({ label: `Music (${short})`, path: settings.audioFolder });
-                seen.add(norm);
-            }
-        }
-        for (const rf of recentFolders) {
-            const norm = rf.replace(/\\/g, "/").toLowerCase();
-            if (!seen.has(norm)) {
-                const short = rf.split(/[\\/]/).filter(Boolean).pop() || rf;
-                list.push({ label: short, path: rf });
-                seen.add(norm);
-            }
-        }
-        return list;
-    }, [settings?.saveFolder, settings?.videoFolder, settings?.audioFolder, recentFolders]);
 
     const handleBrowseCustomFolder = async () => {
         try {
@@ -449,10 +535,32 @@ export function VideoCard({
     const onDownloadClick = async () => {
         setIsStartingDownload(true);
         try {
-            const fmtId = selectedFormat?.format_id || "best";
-            const ext = selectedFormat?.ext || (isAudioSelected ? "mp3" : "mp4");
+            let fmtId = selectedFormat?.format_id || "best";
+            let ext = selectedFormat?.ext || (isAudioSelected ? "mp3" : "mp4");
             const isAud = !!selectedFormat?.is_audio_only;
-            const label = selectedFormat?.label || (isAud ? "Audio (MP3)" : "Best Video");
+            let label = selectedFormat?.label || (isAud ? "Audio (MP3)" : "Best Video");
+
+            // Smart fallback if downloading before or during probing resolution
+            if (!isAud && videoInfo.video_formats && videoInfo.video_formats.length > 0) {
+                if (fmtId.startsWith("preset_") || fmtId === "best") {
+                    const reqKey = userRequestedTierRef.current || (selectedFormat?.resolution ? selectedFormat.resolution : "1080p");
+                    const matched = matchFormat(reqKey, videoInfo.video_formats);
+                    if (matched) {
+                        fmtId = matched.format_id;
+                        label = matched.label;
+                    } else {
+                        const highest = getHighestAvailableVideoFormat(videoInfo.video_formats);
+                        if (highest) {
+                            fmtId = highest.format_id;
+                            label = highest.label;
+                            setToastMessage(
+                                `Selected ${selectedFormat?.label || "tier"} unavailable • Automatically downloading highest available: ${highest.label}`
+                            );
+                        }
+                    }
+                }
+            }
+
             await handleStartDownload(fmtId, ext, isAud, undefined, label, undefined, customSaveFolder || undefined, includeSubtitles);
         } finally {
             setIsStartingDownload(false);
@@ -470,6 +578,26 @@ export function VideoCard({
 
     return (
         <div className="bg-surface-1 rounded-2xl p-5 border border-border-subtle relative overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-fast shadow-sm space-y-4">
+            {/* Floating Toast Notification for Smart Fallbacks & Resolution Updates */}
+            {toastMessage && (
+                <div className="absolute top-4 right-4 left-4 sm:left-auto sm:max-w-md z-50 p-3 rounded-xl bg-surface-1/95 border border-status-warning/40 shadow-floating backdrop-blur-md flex items-center justify-between gap-2.5 animate-in fade-in slide-in-from-top-2 duration-fast text-body-sm text-primary">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <Info size={16} className="text-status-warning shrink-0" />
+                        <span className="font-semibold text-caption leading-tight">
+                            {toastMessage}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setToastMessage(null)}
+                        className="p-1 rounded-md text-tertiary hover:text-primary transition-colors cursor-pointer shrink-0"
+                        title="Dismiss notification"
+                    >
+                        <X size={14} />
+                    </button>
+                </div>
+            )}
+
             {/* 2-Column Inspector Layout: col-span-5 for video, col-span-7 for settings */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 {/* COLUMN 1: Visual Media Inspection Box & Audio Preview */}
@@ -531,25 +659,25 @@ export function VideoCard({
                                                 />
                                             )}
                                         </video>
-                                        {videoPlaybackError && (
+                                        {(videoPlaybackError || videoInfo.preview_restricted) && (
                                             <div className="absolute inset-0 z-30 bg-black/92 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center animate-in fade-in duration-fast rounded-xl overflow-hidden">
-                                                <div className="w-10 h-10 rounded-full bg-status-warning/15 text-status-warning flex items-center justify-center mb-2.5">
-                                                    <AlertCircle size={22} />
+                                                <div className="w-10 h-10 rounded-full bg-accent/15 text-accent flex items-center justify-center mb-2.5">
+                                                    <Info size={22} className="stroke-[2.2]" />
                                                 </div>
-                                                <p className="text-white text-body-sm font-semibold">Direct Stream Protected by Platform</p>
-                                                <p className="text-secondary text-[11.5px] max-w-sm mt-1.5 leading-relaxed">
-                                                    Twitter/X, TikTok, and Instagram CDNs block external players from hotlink streaming. You can download the full video with 1-click to watch it in Devizee's built-in Multimedia Player.
+                                                <p className="text-white text-body-sm font-semibold">Direct Preview Restricted</p>
+                                                <p className="text-secondary text-[11.5px] max-w-sm mt-1.5 leading-relaxed font-medium">
+                                                    Direct preview is restricted by the platform, but offline download will work. Download below to watch in Multimedia Hub.
                                                 </p>
                                                 <div className="flex items-center gap-2.5 mt-4 flex-wrap justify-center">
                                                     <button
                                                         type="button"
                                                         onClick={onDownloadClick}
                                                         disabled={isStartingDownload}
-                                                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-caption font-bold flex items-center gap-2 transition-all cursor-pointer shadow-md hover:scale-[1.02] active:scale-[0.98]"
-                                                        title="Download complete video to watch in Multimedia Hub"
+                                                        className="px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-caption font-bold flex items-center gap-2 transition-all cursor-pointer shadow-md hover:scale-[1.02] active:scale-[0.98]"
+                                                        title="Download complete media to watch in Multimedia Hub"
                                                     >
                                                         <Download size={14} className="stroke-[2.5]" />
-                                                        <span>Download & Watch</span>
+                                                        <span>Download Below</span>
                                                     </button>
                                                     <button
                                                         type="button"
@@ -603,8 +731,8 @@ export function VideoCard({
                                                 />
                                             ) : (
                                                 <div className="flex flex-col items-center justify-center p-4 text-center text-secondary text-caption">
-                                                    <AlertCircle size={22} className="text-status-warning mb-2" />
-                                                    <span>Direct preview unavailable. Use download button to fetch media.</span>
+                                                    <Info size={22} className="text-accent mb-2 stroke-[2.2]" />
+                                                    <span>Direct preview is restricted by the platform, but offline download will work. Download below to watch in Multimedia Hub.</span>
                                                 </div>
                                             );
                                         })()}
@@ -688,6 +816,15 @@ export function VideoCard({
                             </div>
                         )}
                     </div>
+
+                    {videoInfo.preview_restricted && !activeVideoPlaying && (
+                        <div className="p-3 rounded-xl bg-accent/10 border border-accent/25 flex items-center gap-2.5 text-primary text-caption animate-in fade-in duration-fast">
+                            <Info size={16} className="text-accent shrink-0 stroke-[2.2]" />
+                            <span className="font-medium">
+                                Direct preview is restricted by the platform, but offline download will work. Download below to watch in Multimedia Hub.
+                            </span>
+                        </div>
+                    )}
 
                     {/* Title, Channel & Play Audio Preview Bar with Volume Slider */}
                     <div>
@@ -860,12 +997,19 @@ export function VideoCard({
                     <div className="space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
-                                <label className="text-[10px] uppercase font-bold tracking-wider text-tertiary">
-                                    🎬 Video Formats
+                                <label className="text-[10px] uppercase font-bold tracking-wider text-tertiary flex items-center gap-1">
+                                    <Film size={12} className="text-accent shrink-0" />
+                                    <span>Video Formats</span>
                                 </label>
                                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-surface-2 text-accent border border-border-subtle shadow-2xs">
                                     MP4 <span className="opacity-70 font-normal text-[9px] hidden sm:inline">(Universal)</span>
                                 </span>
+                                {(isAnalyzing || !videoInfo.video_formats || videoInfo.video_formats.length === 0) && (
+                                    <span className="flex items-center gap-1 text-[10px] text-tertiary font-medium animate-pulse">
+                                        <Loader2 size={10} className="animate-spin text-accent" />
+                                        <span>Syncing metadata...</span>
+                                    </span>
+                                )}
                             </div>
                             {!isAudioSelected && selectedFormat && (
                                 <span className="text-[11px] text-accent font-semibold">
@@ -873,160 +1017,184 @@ export function VideoCard({
                                 </span>
                             )}
                         </div>
+
+                        {/* Deliverable 1 & 2: Instant Rich Placeholder Resolutions + Background Metadata Sync & MAX badge */}
                         <div className="flex flex-wrap items-center gap-2">
-                            {isAnalyzing || !videoInfo.video_formats || videoInfo.video_formats.length === 0 ? (
-                                <div className="flex flex-wrap items-center gap-2">
-                                    {STANDARD_RESOLUTIONS.map((resKey) => (
-                                        <button
-                                            key={resKey}
-                                            type="button"
-                                            disabled
-                                            className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-semibold border border-border-subtle bg-surface-2 text-secondary opacity-40 cursor-not-allowed pointer-events-none"
-                                            title="Probing available resolutions..."
-                                        >
-                                            {resKey}
-                                        </button>
-                                    ))}
-                                    <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-tertiary font-medium animate-pulse">
-                                        <Loader2 size={11} className="animate-spin text-accent" />
-                                        <span>Probing resolutions...</span>
-                                    </div>
-                                </div>
-                            ) : (
-                                <>
-                                    {STANDARD_RESOLUTIONS.map((resKey) => {
-                                        const matched = matchFormat(resKey, videoInfo.video_formats || []);
-                                        if (!matched) {
+                            {(() => {
+                                const hasProbedFormats = !!(videoInfo.video_formats && videoInfo.video_formats.length > 0);
+                                const highestAvailable = hasProbedFormats
+                                    ? getHighestAvailableVideoFormat(videoInfo.video_formats)
+                                    : undefined;
+
+                                return (
+                                    <>
+                                        {VIDEO_PRESET_RESOLUTIONS.map((preset) => {
+                                            const matched = hasProbedFormats
+                                                ? matchFormat(preset.key, videoInfo.video_formats)
+                                                : undefined;
+                                            const isUnavailable = hasProbedFormats && !matched;
+                                            const isMax = hasProbedFormats && !!matched && !!highestAvailable && (
+                                                matched.format_id === highestAvailable.format_id ||
+                                                (preset.key === "4K" && (highestAvailable.resolution === "2160p" || highestAvailable.label?.toLowerCase().includes("4k"))) ||
+                                                (preset.key === "1080p" && (highestAvailable.resolution === "1080p" || highestAvailable.label?.toLowerCase().includes("1080p")) && !matchFormat("4K", videoInfo.video_formats))
+                                            );
+                                            const isSelected = !isAudioSelected && (
+                                                selectedFormat?.resolution === preset.res ||
+                                                selectedFormat?.label === preset.label ||
+                                                (matched && selectedFormat?.format_id === matched.format_id)
+                                            );
+                                            const approxSize = formatEstimatedSize(
+                                                { resolution: preset.res, label: preset.label, filesize_approx: matched?.filesize_approx },
+                                                videoInfo.duration
+                                            );
+
                                             return (
                                                 <button
-                                                    key={resKey}
+                                                    key={preset.key}
                                                     type="button"
-                                                    disabled
-                                                    className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-semibold border border-border-subtle bg-surface-2 text-tertiary opacity-30 cursor-not-allowed pointer-events-none"
-                                                    title={`${resKey} unavailable for this media`}
+                                                    disabled={isUnavailable}
+                                                    aria-disabled={isUnavailable ? "true" : undefined}
+                                                    onClick={() => {
+                                                        if (isUnavailable) return;
+                                                        userRequestedTierRef.current = preset.key;
+                                                        if (matched) {
+                                                            setSelectedFormat({
+                                                                ...matched,
+                                                                ext: "mp4",
+                                                                label: matched.label,
+                                                            });
+                                                        } else {
+                                                            setSelectedFormat({
+                                                                format_id: preset.key === "Best" ? "best" : `preset_${preset.key}`,
+                                                                label: preset.label,
+                                                                ext: "mp4",
+                                                                is_audio_only: false,
+                                                                resolution: preset.res,
+                                                                filesize_approx: null,
+                                                            });
+                                                        }
+                                                    }}
+                                                    className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-semibold transition-all border whitespace-nowrap flex items-center gap-1.5 ${
+                                                        isUnavailable
+                                                            ? "opacity-35 cursor-not-allowed bg-surface-2 text-tertiary border-border-subtle"
+                                                            : isSelected
+                                                                ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold shadow-xs cursor-pointer"
+                                                                : "bg-surface-2 text-primary border-border-subtle hover:border-accent/40 hover:bg-surface-3 cursor-pointer"
+                                                    }`}
+                                                    title={
+                                                        isUnavailable
+                                                            ? "Resolution unavailable for this media"
+                                                            : `Download video in ${preset.label} as MP4${approxSize ? ` (${approxSize})` : ""}`
+                                                    }
                                                 >
-                                                    {resKey}
+                                                    <span>{preset.label}</span>
+                                                    {approxSize && (
+                                                        <span className="text-[10px] opacity-75 font-normal font-mono">
+                                                            {approxSize}
+                                                        </span>
+                                                    )}
+                                                    {isMax && (
+                                                        <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 uppercase tracking-wider">
+                                                            MAX
+                                                        </span>
+                                                    )}
                                                 </button>
                                             );
-                                        }
-                                        const isSelected = selectedFormat?.format_id === matched.format_id && !selectedFormat?.is_audio_only;
-                                        return (
-                                            <button
-                                                key={resKey}
-                                                type="button"
-                                                onClick={() => {
-                                                    setSelectedFormat({
-                                                        ...matched,
-                                                        ext: "mp4",
-                                                        label: matched.label,
-                                                    });
-                                                }}
-                                                className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-semibold transition-all border cursor-pointer whitespace-nowrap ${isSelected
-                                                    ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold shadow-xs"
-                                                    : "bg-surface-2 text-primary border-border-subtle hover:border-accent/40 hover:bg-surface-3"
-                                                    }`}
-                                                title={`Download video in ${matched.label} as MP4`}
-                                            >
-                                                {resKey}
-                                            </button>
-                                        );
-                                    })}
+                                        })}
 
-                                    {(() => {
-                                        const matchedFormatIds = new Set(
-                                            STANDARD_RESOLUTIONS
-                                                .map((k) => matchFormat(k, videoInfo.video_formats || []))
-                                                .filter(Boolean)
-                                                .map((f) => f!.format_id)
-                                        );
-                                        const extraFormats = (videoInfo.video_formats || []).filter(
-                                            (f) => !matchedFormatIds.has(f.format_id)
-                                        );
-                                        if (extraFormats.length === 0) return null;
-                                        const isDropdownSelected = !selectedFormat?.is_audio_only &&
-                                            extraFormats.some((x) => x.format_id === selectedFormat?.format_id);
-                                        return (
-                                            <select
-                                                value={isDropdownSelected ? selectedFormat?.format_id : ""}
-                                                onChange={(e) => {
-                                                    const f = extraFormats.find((x) => x.format_id === e.target.value);
-                                                    if (f) {
-                                                        setSelectedFormat({
-                                                            ...f,
-                                                            ext: "mp4",
-                                                            label: f.label,
-                                                        });
-                                                    }
-                                                }}
-                                                className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-medium outline-none cursor-pointer border whitespace-nowrap ${isDropdownSelected
-                                                    ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold"
-                                                    : "bg-surface-2 text-primary border-border-subtle hover:border-accent/40"
+                                        {/* Dropdown for extra non-standard resolutions if probed */}
+                                        {hasProbedFormats && (() => {
+                                            const matchedFormatIds = new Set(
+                                                VIDEO_PRESET_RESOLUTIONS
+                                                    .map((k) => matchFormat(k.key, videoInfo.video_formats))
+                                                    .filter(Boolean)
+                                                    .map((f) => f!.format_id)
+                                            );
+                                            const extraFormats = videoInfo.video_formats.filter(
+                                                (f) => !matchedFormatIds.has(f.format_id)
+                                            );
+                                            if (extraFormats.length === 0) return null;
+                                            const isDropdownSelected = !selectedFormat?.is_audio_only &&
+                                                extraFormats.some((x) => x.format_id === selectedFormat?.format_id);
+
+                                            return (
+                                                <select
+                                                    value={isDropdownSelected ? selectedFormat?.format_id : ""}
+                                                    onChange={(e) => {
+                                                        const f = extraFormats.find((x) => x.format_id === e.target.value);
+                                                        if (f) {
+                                                            setSelectedFormat({
+                                                                ...f,
+                                                                ext: "mp4",
+                                                                label: f.label,
+                                                            });
+                                                        }
+                                                    }}
+                                                    className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-medium outline-none cursor-pointer border whitespace-nowrap ${
+                                                        isDropdownSelected
+                                                            ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold"
+                                                            : "bg-surface-2 text-primary border-border-subtle hover:border-accent/40"
                                                     }`}
-                                                title="Select more video resolutions"
-                                            >
-                                                <option value="" disabled>More Resolutions...</option>
-                                                {extraFormats.map((f) => (
-                                                    <option key={f.format_id + f.label} value={f.format_id} className="bg-surface-1 text-primary">
-                                                        {f.label}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        );
-                                    })()}
-                                </>
-                            )}
+                                                    title="Select more video resolutions"
+                                                >
+                                                    <option value="" disabled>More Resolutions...</option>
+                                                    {extraFormats.map((f) => (
+                                                        <option key={f.format_id + f.label} value={f.format_id} className="bg-surface-1 text-primary">
+                                                            {f.label}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            );
+                                        })()}
+                                    </>
+                                );
+                            })()}
                         </div>
                     </div>
 
                     {/* Divider between Video and Audio */}
                     <div className="border-t border-border-subtle/50 my-1" />
 
-                    {/* Section 2: Audio Extraction Formats */}
+                    {/* Section 2: Audio Extraction Formats (Instant Rendering & Pure Icons) */}
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
-                            <label className="text-[10px] uppercase font-bold tracking-wider text-tertiary">
-                                🎵 Audio Formats (Audio Extraction)
+                            <label className="text-[10px] uppercase font-bold tracking-wider text-tertiary flex items-center gap-1">
+                                <Music size={12} className="text-accent shrink-0" />
+                                <span>Audio Formats (Audio Extraction)</span>
                             </label>
                             {isAudioSelected && selectedFormat && (
                                 <span className="text-[11px] text-accent font-semibold">Active: {selectedFormat.label}</span>
                             )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                            {isAnalyzing ? (
-                                <div className="flex items-center gap-2 py-1">
-                                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-2 text-secondary text-caption border border-border-subtle animate-pulse">
-                                        <Loader2 size={12} className="animate-spin text-accent" />
-                                        <span>Probing audio streams...</span>
-                                    </div>
-                                    <div className="h-7 w-16 rounded-lg bg-surface-2/50 animate-pulse border border-border-subtle/40" />
-                                </div>
-                            ) : (
-                                (videoInfo.audio_formats && videoInfo.audio_formats.length > 0
-                                    ? videoInfo.audio_formats
-                                    : [
-                                        { format_id: "bestaudio/best", label: "MP3 (320 kbps)", ext: "mp3", is_audio_only: true, resolution: null, filesize_approx: null },
-                                        { format_id: "bestaudio/best", label: "M4A (256 kbps AAC)", ext: "m4a", is_audio_only: true, resolution: null, filesize_approx: null },
-                                        { format_id: "bestaudio/best", label: "FLAC (Lossless)", ext: "flac", is_audio_only: true, resolution: null, filesize_approx: null },
-                                        { format_id: "bestaudio/best", label: "WAV (Uncompressed)", ext: "wav", is_audio_only: true, resolution: null, filesize_approx: null },
-                                    ]
-                                ).slice(0, 4).map((f) => {
-                                    const isSelected = !!selectedFormat?.is_audio_only && (selectedFormat.ext?.toLowerCase() === f.ext?.toLowerCase());
-                                    return (
-                                        <button
-                                            key={f.format_id + f.label + f.ext}
-                                            type="button"
-                                            onClick={() => setSelectedFormat(f)}
-                                            className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-semibold transition-all border cursor-pointer whitespace-nowrap ${isSelected
+                            {(videoInfo.audio_formats && videoInfo.audio_formats.length > 0
+                                ? videoInfo.audio_formats.slice(0, 4)
+                                : STANDARD_AUDIO_FORMATS
+                            ).map((f) => {
+                                const isSelected = !!selectedFormat?.is_audio_only && (selectedFormat.ext?.toLowerCase() === f.ext?.toLowerCase());
+                                const approxSize = formatEstimatedSize(f, videoInfo.duration);
+                                return (
+                                    <button
+                                        key={f.format_id + f.label + f.ext}
+                                        type="button"
+                                        onClick={() => setSelectedFormat(f)}
+                                        className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-semibold transition-all border cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                                            isSelected
                                                 ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold shadow-xs"
                                                 : "bg-surface-2 text-primary border-border-subtle hover:border-accent/40 hover:bg-surface-3"
-                                                }`}
-                                            title={`Extract audio stream as ${f.label}`}
-                                        >
-                                            🎵 {f.label}
-                                        </button>
-                                    );
-                                })
-                            )}
+                                        }`}
+                                        title={`Extract audio stream as ${f.label}${approxSize ? ` (${approxSize})` : ""}`}
+                                    >
+                                        <Music size={12} className="text-accent shrink-0" />
+                                        <span>{f.label}</span>
+                                        {approxSize && (
+                                            <span className="text-[10px] opacity-75 font-normal font-mono">
+                                                {approxSize}
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
                         </div>
                     </div>
 
@@ -1113,49 +1281,165 @@ export function VideoCard({
                     )}
                     {/* Row 3: Destination Folder Selector & Clip Trimmer Button */}
                     <div className="flex flex-col sm:flex-row items-stretch sm:items-start gap-2.5 pt-1">
-                        {/* Destination Folder */}
+                        {/* Destination Folder: Unified Destination Dropdown (Image 2 Location button removed & consolidated) */}
                         <div className="flex-1 min-w-0 flex flex-col gap-1">
                             <label className="text-[10px] uppercase font-bold tracking-wider text-tertiary block leading-none">Destination</label>
-                            <div className="flex items-center gap-1.5 w-full">
+                            <div ref={destDropdownRef} className="relative w-full">
                                 <button
                                     type="button"
-                                    onClick={handleBrowseCustomFolder}
-                                    className="flex-1 min-w-0 h-10 flex items-center justify-between px-3 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle text-caption transition-all text-left group cursor-pointer shadow-2xs"
-                                    title="Click to choose a custom save folder for this specific file"
+                                    onClick={() => setIsDestDropdownOpen((prev) => !prev)}
+                                    className="w-full h-10 flex items-center justify-between px-3 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle hover:border-accent/40 text-caption transition-all text-left group cursor-pointer shadow-2xs"
+                                    title={`Current Destination: ${currentDestination}\nClick to choose destination or browse folders`}
+                                    aria-expanded={isDestDropdownOpen}
+                                    aria-haspopup="listbox"
                                 >
-                                    <div className="flex items-center gap-2 min-w-0">
+                                    <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
                                         <Folder size={14} className="text-accent shrink-0" />
-                                        <span className="truncate font-medium text-primary">
+                                        <span className="truncate font-medium text-primary text-body-sm">
                                             {displayFolder}
                                         </span>
                                     </div>
-                                    <span className="px-2.5 py-1 rounded-lg bg-surface-3 hover:bg-accent text-primary hover:text-white border border-border-subtle font-bold text-[11px] shadow-2xs transition-colors shrink-0 ml-2">
-                                        Change...
-                                    </span>
+                                    <div className="flex items-center gap-1 text-tertiary group-hover:text-primary transition-colors shrink-0">
+                                        <span className="text-[11px] font-semibold hidden sm:inline text-secondary">Change</span>
+                                        <ChevronDown size={14} className={`transition-transform duration-200 ${isDestDropdownOpen ? "rotate-180" : ""}`} />
+                                    </div>
                                 </button>
-                                <select
-                                    value=""
-                                    onChange={(e) => {
-                                        const val = e.target.value;
-                                        if (val === "__browse__") {
-                                            handleBrowseCustomFolder();
-                                        } else if (val) {
-                                            handleSelectFolder(val);
-                                        }
-                                    }}
-                                    className="h-10 px-2 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle text-caption font-semibold text-secondary hover:text-primary outline-none cursor-pointer shrink-0 shadow-2xs"
-                                    title="Quick Destination Switcher: Recent Folders & Browse"
-                                >
-                                    <option value="" disabled>Location ▾</option>
-                                    {folderOptions.map((f) => (
-                                        <option key={f.path} value={f.path} className="bg-surface-1 text-primary">
-                                            {f.label}
-                                        </option>
-                                    ))}
-                                    <option value="__browse__" className="bg-surface-1 text-accent font-semibold">
-                                        📂 Browse...
-                                    </option>
-                                </select>
+
+                                {isDestDropdownOpen && (
+                                    <div className="absolute top-full left-0 right-0 mt-1.5 z-50 bg-surface-1 border border-border-subtle rounded-xl shadow-floating py-1.5 animate-in fade-in slide-in-from-top-1 duration-fast text-body-sm max-h-72 overflow-y-auto">
+                                        {/* 1. Default Destination */}
+                                        {settings?.saveFolder && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleSelectFolder(settings.saveFolder)}
+                                                className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-surface-2 transition-colors cursor-pointer ${
+                                                    currentDestination.replace(/\\/g, "/").toLowerCase() === settings.saveFolder.replace(/\\/g, "/").toLowerCase()
+                                                        ? "bg-accent/10 text-accent font-semibold"
+                                                        : "text-primary"
+                                                }`}
+                                            >
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <Folder size={14} className="text-accent shrink-0" />
+                                                    <div className="min-w-0">
+                                                        <div className="text-caption font-semibold truncate">Default Destination</div>
+                                                        <div className="text-[11px] text-tertiary truncate font-mono">{settings.saveFolder}</div>
+                                                    </div>
+                                                </div>
+                                                {currentDestination.replace(/\\/g, "/").toLowerCase() === settings.saveFolder.replace(/\\/g, "/").toLowerCase() && (
+                                                    <Check size={14} className="text-accent shrink-0 ml-2" />
+                                                )}
+                                            </button>
+                                        )}
+
+                                        {/* 2. Context Folder (Music if audio mode, Videos if video mode) */}
+                                        {isAudioSelected ? (
+                                            settings?.audioFolder && settings.audioFolder.toLowerCase() !== (settings.saveFolder || "").toLowerCase() && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSelectFolder(settings.audioFolder)}
+                                                    className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-surface-2 transition-colors cursor-pointer ${
+                                                        currentDestination.replace(/\\/g, "/").toLowerCase() === settings.audioFolder.replace(/\\/g, "/").toLowerCase()
+                                                            ? "bg-accent/10 text-accent font-semibold"
+                                                            : "text-primary"
+                                                    }`}
+                                                >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <Music size={14} className="text-accent shrink-0" />
+                                                        <div className="min-w-0">
+                                                            <div className="text-caption font-semibold truncate">Music Folder</div>
+                                                            <div className="text-[11px] text-tertiary truncate font-mono">{settings.audioFolder}</div>
+                                                        </div>
+                                                    </div>
+                                                    {currentDestination.replace(/\\/g, "/").toLowerCase() === settings.audioFolder.replace(/\\/g, "/").toLowerCase() && (
+                                                        <Check size={14} className="text-accent shrink-0 ml-2" />
+                                                    )}
+                                                </button>
+                                            )
+                                        ) : (
+                                            settings?.videoFolder && settings.videoFolder.toLowerCase() !== (settings.saveFolder || "").toLowerCase() && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSelectFolder(settings.videoFolder)}
+                                                    className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-surface-2 transition-colors cursor-pointer ${
+                                                        currentDestination.replace(/\\/g, "/").toLowerCase() === settings.videoFolder.replace(/\\/g, "/").toLowerCase()
+                                                            ? "bg-accent/10 text-accent font-semibold"
+                                                            : "text-primary"
+                                                    }`}
+                                                >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <Film size={14} className="text-accent shrink-0" />
+                                                        <div className="min-w-0">
+                                                            <div className="text-caption font-semibold truncate">Videos Folder</div>
+                                                            <div className="text-[11px] text-tertiary truncate font-mono">{settings.videoFolder}</div>
+                                                        </div>
+                                                    </div>
+                                                    {currentDestination.replace(/\\/g, "/").toLowerCase() === settings.videoFolder.replace(/\\/g, "/").toLowerCase() && (
+                                                        <Check size={14} className="text-accent shrink-0 ml-2" />
+                                                    )}
+                                                </button>
+                                            )
+                                        )}
+
+                                        {/* 3. Recent 5 Destinations */}
+                                        {recentFolders.length > 0 && (() => {
+                                            const defaultNorm = (settings?.saveFolder || "").replace(/\\/g, "/").toLowerCase();
+                                            const audioNorm = (settings?.audioFolder || "").replace(/\\/g, "/").toLowerCase();
+                                            const videoNorm = (settings?.videoFolder || "").replace(/\\/g, "/").toLowerCase();
+                                            const filteredRecent = recentFolders.filter(rf => {
+                                                const n = rf.replace(/\\/g, "/").toLowerCase();
+                                                return n !== defaultNorm && n !== audioNorm && n !== videoNorm;
+                                            }).slice(0, 5);
+
+                                            if (filteredRecent.length === 0) return null;
+
+                                            return (
+                                                <>
+                                                    <div className="border-t border-border-subtle/60 my-1" />
+                                                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-tertiary">
+                                                        Recent Destinations
+                                                    </div>
+                                                    {filteredRecent.map((rf) => {
+                                                        const shortName = rf.split(/[\\/]/).filter(Boolean).pop() || rf;
+                                                        const isActive = currentDestination.replace(/\\/g, "/").toLowerCase() === rf.replace(/\\/g, "/").toLowerCase();
+                                                        return (
+                                                            <button
+                                                                key={rf}
+                                                                type="button"
+                                                                onClick={() => handleSelectFolder(rf)}
+                                                                className={`w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-surface-2 transition-colors cursor-pointer ${
+                                                                    isActive ? "bg-accent/10 text-accent font-semibold" : "text-primary"
+                                                                }`}
+                                                            >
+                                                                <div className="flex items-center gap-2 min-w-0">
+                                                                    <History size={13} className="text-tertiary shrink-0" />
+                                                                    <div className="min-w-0">
+                                                                        <div className="text-caption font-medium truncate">{shortName}</div>
+                                                                        <div className="text-[10px] text-tertiary truncate font-mono">{rf}</div>
+                                                                    </div>
+                                                                </div>
+                                                                {isActive && <Check size={13} className="text-accent shrink-0 ml-2" />}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </>
+                                            );
+                                        })()}
+
+                                        {/* 4. Browse New Folder... */}
+                                        <div className="border-t border-border-subtle/60 my-1" />
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsDestDropdownOpen(false);
+                                                handleBrowseCustomFolder();
+                                            }}
+                                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-surface-2 text-accent font-semibold transition-colors cursor-pointer text-caption"
+                                        >
+                                            <FolderPlus size={14} className="text-accent shrink-0" />
+                                            <span>Browse New Folder...</span>
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         </div>
 
@@ -1258,6 +1542,25 @@ export function VideoCard({
                                         ))}
                                     </div>
                                 </div>
+                            )}
+
+                            {/* Dual-Handle Range Slider */}
+                            {videoInfo.duration && videoInfo.duration > 0 && (
+                                <DualRangeSlider
+                                    min={0}
+                                    max={videoInfo.duration}
+                                    startValue={parseTimeToSeconds(trimStart)}
+                                    endValue={parseTimeToSeconds(trimEnd) || videoInfo.duration}
+                                    showHours={videoInfo.duration >= 3600}
+                                    onChange={(newStart, newEnd) => {
+                                        const showH = videoInfo.duration ? videoInfo.duration >= 3600 : false;
+                                        setTrimStart(formatSecondsToTime(newStart, showH));
+                                        setTrimEnd(formatSecondsToTime(newEnd, showH));
+                                        if (videoElementRef.current) {
+                                            videoElementRef.current.currentTime = newStart;
+                                        }
+                                    }}
+                                />
                             )}
 
                             <div className="flex items-center gap-4">

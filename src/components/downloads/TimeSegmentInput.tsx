@@ -1,4 +1,5 @@
 import React, { useRef } from "react";
+import { ChevronUp, ChevronDown } from "lucide-react";
 import { parseTimeToSeconds, formatSecondsToTime } from "../../lib/format";
 
 interface TimeSegmentInputProps {
@@ -39,6 +40,13 @@ export const TimeSegmentInput: React.FC<TimeSegmentInputProps> = ({
         onChange(formatted);
     };
 
+    const stepSeconds = (delta: number) => {
+        let nextSec = totalSeconds + delta;
+        if (nextSec < minSeconds) nextSec = minSeconds;
+        if (nextSec > maxSec) nextSec = maxSec;
+        onChange(formatSecondsToTime(nextSec, showHours));
+    };
+
     const handleWheel = (segment: "h" | "m" | "s", e: React.WheelEvent) => {
         e.preventDefault();
         const delta = e.deltaY < 0 ? 1 : -1;
@@ -73,67 +81,91 @@ export const TimeSegmentInput: React.FC<TimeSegmentInputProps> = ({
         <div className="flex flex-col gap-1 select-none">
             {label && <label className="text-[10px] uppercase font-bold text-tertiary">{label}</label>}
             <div
-                className={`flex items-center justify-center bg-surface-1 border rounded-lg px-2 py-1 font-mono text-caption transition-colors ${
+                className={`flex items-center justify-between bg-surface-1 border rounded-lg px-2 py-1 font-mono text-caption transition-colors ${
                     isOutOfRange
                         ? "border-status-danger ring-1 ring-status-danger/30 text-status-danger"
                         : "border-border-subtle focus-within:border-accent focus-within:ring-1 focus-within:ring-accent/30 text-primary"
                 }`}
-                title="Scroll mouse wheel or use Up/Down arrow keys to adjust"
+                title="Scroll mouse wheel or use Up/Down arrow keys or stepper buttons to adjust"
             >
-                {showHours && (
-                    <>
-                        <input
-                            ref={hRef}
-                            type="text"
-                            inputMode="numeric"
-                            value={hours < 10 ? `0${hours}` : `${hours}`}
-                            onFocus={(e) => e.target.select()}
-                            onWheel={(e) => handleWheel("h", e)}
-                            onKeyDown={(e) => handleKeyDown("h", e)}
-                            onChange={(e) => {
-                                const val = parseInt(e.target.value.replace(/\D/g, "").slice(-2), 10);
-                                updateTime(isNaN(val) ? 0 : val, minutes, seconds);
-                            }}
-                            className="w-6 bg-transparent text-center outline-none cursor-ns-resize hover:text-accent font-semibold"
-                            maxLength={2}
-                        />
-                        <span className="text-tertiary font-bold mx-0.5 pointer-events-none">:</span>
-                    </>
-                )}
+                <div className="flex items-center justify-center flex-1">
+                    {showHours && (
+                        <>
+                            <input
+                                ref={hRef}
+                                type="text"
+                                inputMode="numeric"
+                                value={hours < 10 ? `0${hours}` : `${hours}`}
+                                onFocus={(e) => e.target.select()}
+                                onWheel={(e) => handleWheel("h", e)}
+                                onKeyDown={(e) => handleKeyDown("h", e)}
+                                onChange={(e) => {
+                                    const val = parseInt(e.target.value.replace(/\D/g, "").slice(-2), 10);
+                                    updateTime(isNaN(val) ? 0 : val, minutes, seconds);
+                                }}
+                                className="w-6 bg-transparent text-center outline-none cursor-ns-resize hover:text-accent font-semibold"
+                                maxLength={2}
+                            />
+                            <span className="text-tertiary font-bold mx-0.5 pointer-events-none">:</span>
+                        </>
+                    )}
 
-                <input
-                    ref={mRef}
-                    type="text"
-                    inputMode="numeric"
-                    value={minutes < 10 ? `0${minutes}` : `${minutes}`}
-                    onFocus={(e) => e.target.select()}
-                    onWheel={(e) => handleWheel("m", e)}
-                    onKeyDown={(e) => handleKeyDown("m", e)}
-                    onChange={(e) => {
-                        const val = parseInt(e.target.value.replace(/\D/g, "").slice(-2), 10);
-                        updateTime(hours, isNaN(val) ? 0 : Math.min(59, val), seconds);
-                    }}
-                    className="w-6 bg-transparent text-center outline-none cursor-ns-resize hover:text-accent font-semibold"
-                    maxLength={2}
-                />
+                    <input
+                        ref={mRef}
+                        type="text"
+                        inputMode="numeric"
+                        value={minutes < 10 ? `0${minutes}` : `${minutes}`}
+                        onFocus={(e) => e.target.select()}
+                        onWheel={(e) => handleWheel("m", e)}
+                        onKeyDown={(e) => handleKeyDown("m", e)}
+                        onChange={(e) => {
+                            const val = parseInt(e.target.value.replace(/\D/g, "").slice(-2), 10);
+                            updateTime(hours, isNaN(val) ? 0 : Math.min(59, val), seconds);
+                        }}
+                        className="w-6 bg-transparent text-center outline-none cursor-ns-resize hover:text-accent font-semibold"
+                        maxLength={2}
+                    />
 
-                <span className="text-tertiary font-bold mx-0.5 pointer-events-none">:</span>
+                    <span className="text-tertiary font-bold mx-0.5 pointer-events-none">:</span>
 
-                <input
-                    ref={sRef}
-                    type="text"
-                    inputMode="numeric"
-                    value={seconds < 10 ? `0${seconds}` : `${seconds}`}
-                    onFocus={(e) => e.target.select()}
-                    onWheel={(e) => handleWheel("s", e)}
-                    onKeyDown={(e) => handleKeyDown("s", e)}
-                    onChange={(e) => {
-                        const val = parseInt(e.target.value.replace(/\D/g, "").slice(-2), 10);
-                        updateTime(hours, minutes, isNaN(val) ? 0 : Math.min(59, val));
-                    }}
-                    className="w-6 bg-transparent text-center outline-none cursor-ns-resize hover:text-accent font-semibold"
-                    maxLength={2}
-                />
+                    <input
+                        ref={sRef}
+                        type="text"
+                        inputMode="numeric"
+                        value={seconds < 10 ? `0${seconds}` : `${seconds}`}
+                        onFocus={(e) => e.target.select()}
+                        onWheel={(e) => handleWheel("s", e)}
+                        onKeyDown={(e) => handleKeyDown("s", e)}
+                        onChange={(e) => {
+                            const val = parseInt(e.target.value.replace(/\D/g, "").slice(-2), 10);
+                            updateTime(hours, minutes, isNaN(val) ? 0 : Math.min(59, val));
+                        }}
+                        className="w-6 bg-transparent text-center outline-none cursor-ns-resize hover:text-accent font-semibold"
+                        maxLength={2}
+                    />
+                </div>
+
+                {/* Inline up/down steppers */}
+                <div className="flex flex-col ml-1 shrink-0 border-l border-border-subtle/60 pl-1">
+                    <button
+                        type="button"
+                        onClick={() => stepSeconds(1)}
+                        className="p-0.5 hover:text-accent hover:bg-surface-2 rounded transition-colors text-tertiary cursor-pointer"
+                        title="Step up 1 second"
+                        aria-label="Step up 1 second"
+                    >
+                        <ChevronUp size={11} />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => stepSeconds(-1)}
+                        className="p-0.5 hover:text-accent hover:bg-surface-2 rounded transition-colors text-tertiary cursor-pointer"
+                        title="Step down 1 second"
+                        aria-label="Step down 1 second"
+                    >
+                        <ChevronDown size={11} />
+                    </button>
+                </div>
             </div>
             {isOutOfRange && (
                 <span className="text-[10px] text-status-danger font-medium">

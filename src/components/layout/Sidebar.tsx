@@ -7,11 +7,15 @@ import {
     Gauge,
     HelpCircle,
     LayoutDashboard,
+    Music,
     PanelLeftClose,
     PanelLeftOpen,
+    Pause,
+    Play,
     Settings as SettingsIcon,
+    SkipBack,
+    SkipForward,
     Sliders,
-    Volume2,
 } from "lucide-react";
 import { SidebarNavItem } from "./SidebarNavItem";
 import { ActiveStatusWidget } from "./ActiveStatusWidget";
@@ -192,11 +196,10 @@ export function Sidebar({
                 />
             </nav>
 
-            {/* Now-playing pill — clicking navigates directly to active media tab */}
+            {/* Sleek Mini-Player — Track title, thumbnail, wave animation, transport controls, slim progress bar */}
             {pillVisible && (
                 <div
                     onClick={() => {
-                        // Strict routing: check explicit nowPlaying.source first
                         if (nowPlaying.source === "multimedia") {
                             setActiveTab("multimedia");
                         } else if (nowPlaying.source === "dashboard") {
@@ -207,35 +210,111 @@ export function Sidebar({
                             setActiveTab("multimedia");
                         }
                     }}
-                    className={`rounded-md bg-accent-subtle hover:bg-accent-subtle/80 border border-accent/30 flex items-center cursor-pointer transition-all ${collapsed
-                        ? "mx-2 mb-2 p-2 justify-center"
-                        : "mx-3 mb-3 px-3 py-2 gap-2"
-                        }`}
-                    title={collapsed ? `${pillPlaying ? "Playing" : "Paused"} ${nowPlaying.type} — Click to view` : "Click to view playing media in tab"}
+                    className={`rounded-xl bg-surface-2 border border-border-subtle hover:border-accent/40 transition-all cursor-pointer shadow-2xs group ${
+                        collapsed ? "mx-2 mb-2 p-2 flex flex-col items-center justify-center gap-1.5" : "mx-3 mb-3 p-2.5 space-y-2"
+                    }`}
+                    title={collapsed ? `${pillPlaying ? "Playing" : "Paused"} ${nowPlaying.type} — Click to view` : "Click to view active media player"}
                 >
                     {collapsed ? (
-                        <div className="flex items-center justify-center text-accent" title={`${pillPlaying ? "Playing" : "Paused"} ${nowPlaying.type} — Click to view`}>
-                            <Volume2 size={16} className={pillPlaying ? "text-accent animate-pulse" : "text-tertiary"} />
-                        </div>
+                        <>
+                            {nowPlaying.thumbnail ? (
+                                <img
+                                    src={nowPlaying.thumbnail}
+                                    alt="Art"
+                                    className="w-8 h-8 rounded-md object-cover ring-1 ring-border-subtle"
+                                />
+                            ) : (
+                                <div className="w-8 h-8 rounded-md bg-surface-3 flex items-center justify-center text-accent">
+                                    <Music size={14} />
+                                </div>
+                            )}
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    window.dispatchEvent(new CustomEvent("devizee-media-toggle-play"));
+                                }}
+                                className="w-7 h-7 rounded-full bg-accent text-white flex items-center justify-center shadow-xs hover:scale-105 active:scale-95 transition-transform"
+                                title={pillPlaying ? "Pause" : "Play"}
+                            >
+                                {pillPlaying ? <Pause size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" className="ml-0.5" />}
+                            </button>
+                        </>
                     ) : (
                         <>
-                            <Volume2
-                                size={12}
-                                className={`shrink-0 ${pillPlaying ? "text-accent animate-pulse" : "text-tertiary"}`}
-                            />
-                            <span
-                                className={`text-caption font-semibold truncate flex-1 ${pillPlaying ? "text-accent" : "text-secondary"}`}
-                            >
-                                {pillPlaying ? `Playing ${nowPlaying.type}` : `${nowPlaying.type} paused`}
-                            </span>
-                            <WaveformVisualizer
-                                mediaElement={
-                                    nowPlaying.source === "dashboard"
-                                        ? (nowPlaying.type === "audio" ? audioRef.current : videoElementRef.current)
-                                        : null
-                                }
-                                isPlaying={pillPlaying}
-                            />
+                            {/* Track Info & Wave Animation */}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                {nowPlaying.thumbnail ? (
+                                    <img
+                                        src={nowPlaying.thumbnail}
+                                        alt="Cover"
+                                        className="w-9 h-9 rounded-lg object-cover ring-1 ring-border-subtle shrink-0"
+                                    />
+                                ) : (
+                                    <div className="w-9 h-9 rounded-lg bg-surface-3 flex items-center justify-center text-accent shrink-0">
+                                        <Music size={16} />
+                                    </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                    <div className="text-caption font-bold text-primary truncate leading-tight group-hover:text-accent transition-colors">
+                                        {nowPlaying.title || `Playing ${nowPlaying.type}`}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 text-[10px] text-tertiary mt-0.5">
+                                        <span className={`inline-block w-1.5 h-1.5 rounded-full ${pillPlaying ? "bg-accent animate-pulse" : "bg-tertiary"}`} />
+                                        <span className="capitalize">{nowPlaying.state}</span>
+                                    </div>
+                                </div>
+                                <WaveformVisualizer
+                                    mediaElement={
+                                        nowPlaying.source === "dashboard"
+                                            ? (nowPlaying.type === "audio" ? audioRef.current : videoElementRef.current)
+                                            : null
+                                    }
+                                    isPlaying={pillPlaying}
+                                />
+                            </div>
+
+                            {/* Slim Progress Bar */}
+                            <div className="w-full bg-surface-3 rounded-full h-1 overflow-hidden">
+                                <div
+                                    className="bg-accent h-full transition-all duration-300"
+                                    style={{
+                                        width: `${
+                                            nowPlaying.duration && nowPlaying.duration > 0
+                                                ? Math.min(100, Math.max(0, ((nowPlaying.currentTime || 0) / nowPlaying.duration) * 100))
+                                                : pillPlaying ? 65 : 20
+                                        }%`,
+                                    }}
+                                />
+                            </div>
+
+                            {/* Transport Controls */}
+                            <div className="flex items-center justify-between pt-0.5" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                    type="button"
+                                    onClick={() => window.dispatchEvent(new CustomEvent("devizee-media-prev"))}
+                                    className="p-1 rounded-md text-tertiary hover:text-primary hover:bg-surface-3 transition-colors cursor-pointer"
+                                    title="Previous Track"
+                                >
+                                    <SkipBack size={13} />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => window.dispatchEvent(new CustomEvent("devizee-media-toggle-play"))}
+                                    className="w-7 h-7 rounded-full bg-accent hover:bg-accent-hover text-white flex items-center justify-center shadow-xs hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                                    title={pillPlaying ? "Pause" : "Play"}
+                                >
+                                    {pillPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-0.5" />}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => window.dispatchEvent(new CustomEvent("devizee-media-next"))}
+                                    className="p-1 rounded-md text-tertiary hover:text-primary hover:bg-surface-3 transition-colors cursor-pointer"
+                                    title="Next Track"
+                                >
+                                    <SkipForward size={13} />
+                                </button>
+                            </div>
                         </>
                     )}
                 </div>

@@ -162,7 +162,14 @@ export default function App() {
       try { videoElementRef.current.pause(); } catch {}
     }
     if (audioRef.current) {
-      try { audioRef.current.pause(); } catch {}
+      try {
+        audioRef.current.pause();
+        if (audioRef.current.src && audioRef.current.src.startsWith("blob:")) {
+          try { URL.revokeObjectURL(audioRef.current.src); } catch (_) {}
+        }
+        audioRef.current.removeAttribute("src");
+        audioRef.current.load();
+      } catch {}
     }
     setisAudioElementPlaying(false);
     setPreviewingId(null);
@@ -1944,6 +1951,19 @@ function detectAudioMime(arr: Uint8Array): string {
       return;
     }
 
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        if (audioRef.current.src && audioRef.current.src.startsWith("blob:")) {
+          try { URL.revokeObjectURL(audioRef.current.src); } catch (_) {}
+        }
+        audioRef.current.removeAttribute("src");
+        audioRef.current.load();
+      } catch (_) {}
+    }
+    setisAudioElementPlaying(false);
+    setPreviewingId(null);
+
     setSearchResults(null);
     setFetchError("");
     setSelectedFormat(null);
@@ -1964,21 +1984,45 @@ function detectAudioMime(arr: Uint8Array): string {
     const videoMatch = clean.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/);
     const videoId = videoMatch ? videoMatch[1] : null;
 
-    // Optimistic Instant UI for YouTube
+    // Deliverable 1: Optimistic Instant UI for all media links (No False Slowness)
+    let initialTitle = "Resolving video information...";
+    let initialThumb = "";
+    const initialId = videoId || `media_${Date.now()}`;
+    let initialUrl = clean;
+
     if (videoId) {
-      setVideoInfo({
-        id: videoId,
-        title: "Resolving video information...",
-        url: `https://www.youtube.com/watch?v=${videoId}`,
-        thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-        duration: null,
-        duration_string: "--:--",
-        uploader: "Connecting to server...",
-        video_formats: [],
-        audio_formats: [],
-        formats: [],
-      });
+      initialThumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+      initialUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    } else {
+      try {
+        const u = new URL(clean);
+        const host = u.hostname.replace(/^www\./, "");
+        initialTitle = `Resolving media from ${host}...`;
+      } catch {
+        initialTitle = "Resolving media information...";
+      }
     }
+
+    setVideoInfo({
+      id: initialId,
+      title: initialTitle,
+      url: initialUrl,
+      thumbnail: initialThumb,
+      duration: null,
+      duration_string: "--:--",
+      uploader: "Connecting to server...",
+      video_formats: [],
+      audio_formats: [],
+      formats: [],
+    });
+    setSelectedFormat({
+      format_id: "preset_1080p",
+      label: "1080p (Full HD)",
+      ext: "mp4",
+      is_audio_only: false,
+      resolution: "1080p",
+      filesize_approx: null,
+    });
 
     try {
       if (listId) {
@@ -2067,9 +2111,28 @@ function detectAudioMime(arr: Uint8Array): string {
       }
     } catch (err: any) {
       if (thisSeq !== analysisSeqRef.current) return;
-      setVideoInfo(null);
       const errStr = err ? err.toString() : "Unknown error";
       const lower = errStr.toLowerCase();
+      if (errStr.includes("PREVIEW_RESTRICTED")) {
+        setVideoInfo((prev) => ({
+          ...(prev || {
+            id: videoId || `media_${Date.now()}`,
+            title: "Direct stream restricted",
+            url: clean,
+            thumbnail: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+            duration: null,
+            duration_string: "--:--",
+            uploader: "External platform",
+            video_formats: [],
+            audio_formats: [],
+            formats: [],
+          }),
+          preview_restricted: true,
+        }));
+        setFetchError("");
+        return;
+      }
+      setVideoInfo(null);
       if (errStr.includes("DRM_PROTECTED")) {
         setFetchError("DRM_PROTECTED: This media or streaming platform uses hardware-level DRM encryption (Widevine / PlayReady). Devizee complies with copyright standards and cannot download from subscription streaming services.");
       } else if (errStr.startsWith("AUTH_EXPIRED:") || errStr.includes("AUTH_EXPIRED")) {
@@ -3068,8 +3131,9 @@ function detectAudioMime(arr: Uint8Array): string {
                         This media requires an account login, age verification, or private session cookies (YouTube, Coursera, Instagram, TikTok, Twitter/X, Reddit, etc.).
                         Devizee provides secure in-app WebView authentication with Windows EFS encryption, avoiding Chrome/Edge database locks.
                       </p>
-                      <div className="text-caption text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded px-2.5 py-1.5 mt-1">
-                        🔒 <strong>Zero Passwords Stored:</strong> Session cookies are encrypted at-rest and only readable by your Windows user account.
+                      <div className="text-caption text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded px-2.5 py-1.5 mt-1 flex items-center gap-1.5">
+                        <KeyRound size={12} className="text-amber-300 shrink-0" />
+                        <span><strong>Zero Passwords Stored:</strong> Session cookies are encrypted at-rest and only readable by your Windows user account.</span>
                       </div>
                     </div>
                   </div>

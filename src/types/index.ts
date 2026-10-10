@@ -29,6 +29,7 @@ export type VideoInfo = {
     has_subtitles?: boolean;
     subtitle_languages?: string[];
     chapters?: Chapter[];
+    preview_restricted?: boolean;
 };
 
 export type PlaylistEntry = {
@@ -73,8 +74,16 @@ export type NowPlayingState = "playing" | "paused";
 
 export type NowPlaying =
     | { type: "none"; source?: "dashboard" | "multimedia" }
-    | { type: "audio"; id: string; state: NowPlayingState; source?: "dashboard" | "multimedia" }
-    | { type: "video"; id: string; state: NowPlayingState; source?: "dashboard" | "multimedia" };
+    | {
+          type: "audio" | "video";
+          id: string;
+          state: NowPlayingState;
+          source?: "dashboard" | "multimedia";
+          title?: string;
+          thumbnail?: string;
+          duration?: number;
+          currentTime?: number;
+      };
 
 // Playback source context to prevent queue collisions between live playlists and local library
 export type PlaySource = "none" | "downloadedLibrary" | "livePlaylist";
