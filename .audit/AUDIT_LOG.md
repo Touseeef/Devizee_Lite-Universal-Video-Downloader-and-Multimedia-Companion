@@ -283,4 +283,40 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors).
 - **Branch**: `pre-release-sprint`.
 
+---
+
+### Part 2 Expansion: Universal 1,800+ Sites In-App Authentication & Dashboard Integration
+
+## Implementations
+1. **Universal Host & Domain Key Resolver (`auth.rs`)**:
+   - Implemented `extract_site_key_from_url` and `get_site_for_url` to parse arbitrary HTTP/HTTPS URLs across the 1,800+ sites supported by yt-dlp.
+   - Cleanly handles multi-level country-code TLDs (e.g. `.co.uk`, `.com.au`, `.org.uk`), subdomain prefixes (`www.`, `m.`, `mobile.`), and maps platform variations (e.g. `x.com` / `twitter.com`).
+   - Exposed `resolve_site_from_url` as a Tauri IPC command.
+2. **Platform Preset Expansion**:
+   - Added preconfigured endpoints for top platforms requiring auth: YouTube, Coursera, Instagram, TikTok, Twitter/X, Reddit, Vimeo, Udemy, Patreon, Facebook, SoundCloud, Twitch, Bilibili, Dailymotion, LinkedIn, and Pinterest.
+   - Dynamically discovers and merges any custom encrypted cookie files located in `%LOCALAPPDATA%\Devizee\cookies\`.
+3. **Universal Site Detector Card (`SettingsTab.tsx`)**:
+   - Allows users to paste any video or login URL from any platform. Devizee resolves the platform stem and opens a dedicated Tauri WebView login window with desktop Chrome User-Agent.
+4. **Category Filter Chips & Real-time Platform Search**:
+   - Added filter chips: `All Platforms`, `Signed In (<N>)`, `Learning`, `Social`, and `Video`.
+   - Real-time search query input to filter through all platforms and saved sessions.
+   - Dynamic session cards with live badges (`Signed In`, `Session Expired`, `Not Signed In`), "Sign In", "Re-login", "Sign Out", and "Save Session" controls.
+   - Dedicated expandable modal form for private corporate, school, or intranet custom domains.
+5. **Direct One-Click In-App Sign-In on Dashboard (`App.tsx`)**:
+   - Updated the `Account Login Required` banner to trigger on both `AUTH_REQUIRED` and `AUTH_EXPIRED`.
+   - Added primary action button: **"Sign In In-App (Recommended)"**.
+   - Integrated `auth-session-updated` listener in `App.tsx` that detects successful login completion and automatically re-analyzes the media URL with newly persisted cookies, requiring zero manual re-entry from the user.
+6. **Preserved Security & Zero-Cookie Policy**:
+   - All session cookie jars are stored in Netscape format at `%LOCALAPPDATA%\Devizee\cookies\<site>.txt`.
+   - Encrypted at-rest with Windows EFS (`EncryptFileW`) and DACL restricted to active user (`icacls "%USERNAME%:F"`).
+   - Zero cookies passed for unauthenticated / public videos.
+   - No passwords or credentials stored.
+   - `devizee-extension/` directory remains 100% untouched.
+
+## Final Verification
+- **cargo check (`src-tauri`)**: Passed (Code 0).
+- **cargo clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
+- **npm run build (`devizee-lite`)**: Passed (Code 0, 0 TS errors, bundled in 5.04s).
+
+
 

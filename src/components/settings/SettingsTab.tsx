@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
     AlertCircle,
     Check,
@@ -14,6 +14,7 @@ import {
     LogIn,
     Plus,
     RefreshCw,
+    Search,
     Shield,
     Sliders,
     Sparkles,
@@ -383,6 +384,79 @@ export function SettingsTab({
             setAuthFeedback(`Failed to clear session: ${err}`);
         }
     };
+
+    const POPULAR_PLATFORMS = [
+        { key: "youtube", name: "YouTube", category: "video", desc: "Age-restricted, private videos, channel memberships", badgeColor: "text-red-500 bg-red-500/10 border-red-500/20" },
+        { key: "coursera", name: "Coursera", category: "learning", desc: "Enrolled courses, video lectures, educational certificates", badgeColor: "text-blue-400 bg-blue-500/10 border-blue-500/20" },
+        { key: "instagram", name: "Instagram", category: "social", desc: "Private reels, stories, follower-only posts", badgeColor: "text-pink-400 bg-pink-500/10 border-pink-500/20" },
+        { key: "tiktok", name: "TikTok", category: "social", desc: "Age-gated videos, sound tracks, follower-only feeds", badgeColor: "text-cyan-400 bg-cyan-500/10 border-cyan-500/20" },
+        { key: "twitter", name: "Twitter / X", category: "social", desc: "Age-restricted media, threads, spaces, exclusive feeds", badgeColor: "text-slate-300 bg-slate-500/10 border-slate-500/20" },
+        { key: "reddit", name: "Reddit", category: "social", desc: "NSFW subreddits, quarantined posts, private media", badgeColor: "text-orange-400 bg-orange-500/10 border-orange-500/20" },
+        { key: "vimeo", name: "Vimeo", category: "video", desc: "Password-protected showcases, On-Demand films", badgeColor: "text-sky-400 bg-sky-500/10 border-sky-500/20" },
+        { key: "udemy", name: "Udemy", category: "learning", desc: "Paid video courses, course lectures, modules", badgeColor: "text-purple-400 bg-purple-500/10 border-purple-500/20" },
+        { key: "patreon", name: "Patreon", category: "social", desc: "Patron-exclusive video posts, creator rewards", badgeColor: "text-rose-400 bg-rose-500/10 border-rose-500/20" },
+        { key: "facebook", name: "Facebook", category: "social", desc: "Private group videos, friend-only reels", badgeColor: "text-blue-500 bg-blue-600/10 border-blue-600/20" },
+        { key: "soundcloud", name: "SoundCloud", category: "video", desc: "Private audio tracks, GO+ streams, playlist sets", badgeColor: "text-amber-400 bg-amber-500/10 border-amber-500/20" },
+        { key: "twitch", name: "Twitch", category: "video", desc: "Subscriber-only VODs, subscriber clips", badgeColor: "text-violet-400 bg-violet-500/10 border-violet-500/20" },
+    ];
+
+    const [quickDetectUrl, setQuickDetectUrl] = useState("");
+    const [isDetectingUrl, setIsDetectingUrl] = useState(false);
+    const [platformCategory, setPlatformCategory] = useState<"all" | "authenticated" | "learning" | "social" | "video">("all");
+    const [siteSearch, setSiteSearch] = useState("");
+
+    const handleDetectAndSignIn = async () => {
+        const trimmed = quickDetectUrl.trim();
+        if (!trimmed) return;
+        setIsDetectingUrl(true);
+        try {
+            const detectedSite = await invoke<string | null>("resolve_site_from_url", { url: trimmed });
+            const siteKey = detectedSite || "custom";
+            await handleSignIn(siteKey, trimmed);
+            setQuickDetectUrl("");
+        } catch (err: any) {
+            setAuthFeedback(`Failed to detect site: ${err}`);
+        } finally {
+            setIsDetectingUrl(false);
+        }
+    };
+
+    const displayedPlatforms = useMemo(() => {
+        const list = [...POPULAR_PLATFORMS];
+        for (const s of sessions) {
+            if (!list.some((p) => p.key === s.site)) {
+                list.push({
+                    key: s.site,
+                    name: s.site.charAt(0).toUpperCase() + s.site.slice(1),
+                    category: "custom",
+                    desc: `Custom domain session (${s.file_path})`,
+                    badgeColor: "text-purple-400 bg-purple-500/10 border-purple-500/20",
+                });
+            }
+        }
+
+        return list.filter((p) => {
+            const s = sessions.find((x) => x.site === p.key);
+            const isAuth = !!s?.is_authenticated && !s?.is_expired;
+
+            if (platformCategory === "authenticated" && !isAuth) {
+                return false;
+            }
+            if (platformCategory !== "all" && platformCategory !== "authenticated" && p.category !== platformCategory) {
+                return false;
+            }
+
+            if (siteSearch.trim()) {
+                const query = siteSearch.trim().toLowerCase();
+                const matchName = p.name.toLowerCase().includes(query);
+                const matchKey = p.key.toLowerCase().includes(query);
+                const matchDesc = p.desc.toLowerCase().includes(query);
+                if (!matchName && !matchKey && !matchDesc) return false;
+            }
+
+            return true;
+        });
+    }, [sessions, platformCategory, siteSearch]);
 
     const [customPresets, setCustomPresets] = useState<EqPreset[]>(() => getCustomEqPresets());
     const [customPresetName, setCustomPresetName] = useState("");
@@ -1293,240 +1367,213 @@ export function SettingsTab({
                             </div>
                         )}
 
-                        {/* Platform Session Cards */}
-                        <div className="space-y-3 pt-2">
-                            {/* 1. YouTube */}
-                            {(() => {
-                                const s = sessions.find((x) => x.site === "youtube");
+                        {/* Universal Site Detector for 1800+ sites */}
+                        <div className="p-4 bg-surface-2/40 rounded-xl border border-border-subtle space-y-2.5">
+                            <div className="flex items-center gap-2 text-sm font-semibold text-primary">
+                                <Sparkles size={16} className="text-accent" />
+                                <span>Universal Site Detector (Any of 1,800+ Sites)</span>
+                            </div>
+                            <p className="text-xs text-secondary">
+                                Have a video URL from a site requiring login? Paste any link below to automatically detect the platform and launch an authenticated sign-in session:
+                            </p>
+                            <div className="flex items-center gap-2 pt-1">
+                                <input
+                                    type="url"
+                                    placeholder="Paste any video or login URL (e.g. https://www.coursera.org/learn/... or https://instagram.com/...)"
+                                    value={quickDetectUrl}
+                                    onChange={(e) => setQuickDetectUrl(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter") handleDetectAndSignIn();
+                                    }}
+                                    className="flex-1 bg-surface-2 border border-border-subtle rounded-lg px-3 py-1.5 text-xs font-medium outline-none text-primary focus:border-accent"
+                                />
+                                <button
+                                    disabled={!quickDetectUrl.trim() || isDetectingUrl}
+                                    onClick={handleDetectAndSignIn}
+                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition disabled:opacity-50 cursor-pointer shrink-0"
+                                >
+                                    {isDetectingUrl ? <Loader2 className="animate-spin" size={13} /> : <LogIn size={13} />}
+                                    Detect &amp; Sign In
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Filter Bar & Search */}
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
+                            {/* Filter Chips */}
+                            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+                                {[
+                                    { id: "all", label: "All Platforms" },
+                                    { id: "authenticated", label: `Signed In (${sessions.filter((s) => s.is_authenticated && !s.is_expired).length})` },
+                                    { id: "learning", label: "Learning" },
+                                    { id: "social", label: "Social" },
+                                    { id: "video", label: "Video" },
+                                ].map((tab) => (
+                                    <button
+                                        key={tab.id}
+                                        onClick={() => setPlatformCategory(tab.id as any)}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap ${
+                                            platformCategory === tab.id
+                                                ? "bg-accent text-white font-semibold"
+                                                : "bg-surface-2 hover:bg-surface-3 text-secondary border border-border-subtle"
+                                        }`}
+                                    >
+                                        {tab.label}
+                                    </button>
+                                ))}
+                            </div>
+
+                            {/* Search Input */}
+                            <div className="relative min-w-[200px]">
+                                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-tertiary" />
+                                <input
+                                    type="text"
+                                    placeholder="Filter platforms..."
+                                    value={siteSearch}
+                                    onChange={(e) => setSiteSearch(e.target.value)}
+                                    className="w-full bg-surface-2 border border-border-subtle rounded-lg pl-8 pr-7 py-1 text-xs font-medium outline-none text-primary focus:border-accent"
+                                />
+                                {siteSearch && (
+                                    <button
+                                        onClick={() => setSiteSearch("")}
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-tertiary hover:text-primary"
+                                    >
+                                        <X size={12} />
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Dynamic Platform Session Cards */}
+                        <div className="space-y-3 pt-1">
+                            {displayedPlatforms.map((platform) => {
+                                const s = sessions.find((x) => x.site === platform.key);
                                 const isAuth = !!s?.is_authenticated && !s?.is_expired;
                                 const isExp = !!s?.is_expired;
-                                return (
-                                    <div className="p-4 bg-surface-2/50 rounded-xl border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-border-focus transition">
-                                        <div className="flex items-start gap-3.5">
-                                            <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 shrink-0">
-                                                <KeyRound size={20} />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <div className="flex items-center gap-2.5">
-                                                    <span className="font-semibold text-primary text-sm">YouTube</span>
-                                                    {isAuth && (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                                                            <Check size={11} /> Signed In ({s?.cookie_count} cookies)
-                                                        </span>
-                                                    )}
-                                                    {isExp && (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                                                            <AlertCircle size={11} /> Session Expired
-                                                        </span>
-                                                    )}
-                                                    {!isAuth && !isExp && (
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface-3 text-tertiary border border-border-subtle">
-                                                            Not Signed In
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <p className="text-xs text-secondary">
-                                                    Access age-restricted, private videos, and channel membership content via Google Account.
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                                            {activeLoginSite === "youtube" ? (
-                                                <button
-                                                    onClick={() => handleSaveSession("youtube")}
-                                                    disabled={isSavingSession}
-                                                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
-                                                >
-                                                    {isSavingSession ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />}
-                                                    Save Session
-                                                </button>
-                                            ) : isAuth ? (
-                                                <>
-                                                    <button
-                                                        onClick={() => handleSignIn("youtube")}
-                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-primary border border-border-subtle transition"
-                                                    >
-                                                        Re-login
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleClearSession("youtube")}
-                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition"
-                                                    >
-                                                        Sign Out
-                                                    </button>
-                                                </>
-                                            ) : (
-                                                <button
-                                                    onClick={() => handleSignIn("youtube")}
-                                                    disabled={isOpeningLogin}
-                                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition"
-                                                >
-                                                    <LogIn size={13} /> Sign In
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                );
-                            })()}
 
-                            {/* 2. Coursera */}
-                            {(() => {
-                                const s = sessions.find((x) => x.site === "coursera");
-                                const isAuth = !!s?.is_authenticated && !s?.is_expired;
-                                const isExp = !!s?.is_expired;
                                 return (
-                                    <div className="p-4 bg-surface-2/50 rounded-xl border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-border-focus transition">
+                                    <div
+                                        key={platform.key}
+                                        className="p-4 bg-surface-2/50 rounded-xl border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-border-focus transition"
+                                    >
                                         <div className="flex items-start gap-3.5">
-                                            <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
-                                                <Globe size={20} />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <div className="flex items-center gap-2.5">
-                                                    <span className="font-semibold text-primary text-sm">Coursera</span>
-                                                    {isAuth && (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                                                            <Check size={11} /> Signed In ({s?.cookie_count} cookies)
-                                                        </span>
-                                                    )}
-                                                    {isExp && (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                                                            <AlertCircle size={11} /> Session Expired
-                                                        </span>
-                                                    )}
-                                                    {!isAuth && !isExp && (
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface-3 text-tertiary border border-border-subtle">
-                                                            Not Signed In
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <p className="text-xs text-secondary">
-                                                    Download enrolled video courses, paid lectures, and private educational resources.
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                                            {activeLoginSite === "coursera" ? (
-                                                <button
-                                                    onClick={() => handleSaveSession("coursera")}
-                                                    disabled={isSavingSession}
-                                                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
-                                                >
-                                                    {isSavingSession ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />}
-                                                    Save Session
-                                                </button>
-                                            ) : isAuth ? (
-                                                <>
-                                                    <button
-                                                        onClick={() => handleSignIn("coursera")}
-                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-primary border border-border-subtle transition"
-                                                    >
-                                                        Re-login
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleClearSession("coursera")}
-                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition"
-                                                    >
-                                                        Sign Out
-                                                    </button>
-                                                </>
-                                            ) : (
-                                                <button
-                                                    onClick={() => handleSignIn("coursera")}
-                                                    disabled={isOpeningLogin}
-                                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition"
-                                                >
-                                                    <LogIn size={13} /> Sign In
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                );
-                            })()}
-
-                            {/* 3. Custom Site Sessions */}
-                            {sessions
-                                .filter((x) => x.site !== "youtube" && x.site !== "coursera")
-                                .map((s) => {
-                                    const isAuth = !!s?.is_authenticated && !s?.is_expired;
-                                    const isExp = !!s?.is_expired;
-                                    return (
-                                        <div
-                                            key={s.site}
-                                            className="p-4 bg-surface-2/50 rounded-xl border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-border-focus transition"
-                                        >
-                                            <div className="flex items-start gap-3.5">
-                                                <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shrink-0">
-                                                    <Globe size={20} />
-                                                </div>
-                                                <div className="space-y-1">
-                                                    <div className="flex items-center gap-2.5">
-                                                        <span className="font-semibold text-primary text-sm capitalize">{s.site}</span>
-                                                        {isAuth && (
-                                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                                                                <Check size={11} /> Signed In ({s.cookie_count} cookies)
-                                                            </span>
-                                                        )}
-                                                        {isExp && (
-                                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                                                                <AlertCircle size={11} /> Session Expired
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <p className="text-xs text-secondary font-mono truncate max-w-sm">
-                                                        {s.file_path}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                                                {activeLoginSite === s.site ? (
-                                                    <button
-                                                        onClick={() => handleSaveSession(s.site)}
-                                                        disabled={isSavingSession}
-                                                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
-                                                    >
-                                                        {isSavingSession ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />}
-                                                        Save Session
-                                                    </button>
+                                            <div
+                                                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                                                    platform.badgeColor || "text-purple-400 bg-purple-500/10 border-purple-500/20"
+                                                }`}
+                                            >
+                                                {platform.key === "youtube" ? (
+                                                    <KeyRound size={20} />
                                                 ) : (
-                                                    <button
-                                                        onClick={() => handleClearSession(s.site)}
-                                                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition"
-                                                    >
-                                                        <Trash2 size={12} /> Remove
-                                                    </button>
+                                                    <Globe size={20} />
                                                 )}
                                             </div>
+                                            <div className="space-y-1">
+                                                <div className="flex items-center gap-2.5 flex-wrap">
+                                                    <span className="font-semibold text-primary text-sm">{platform.name}</span>
+                                                    {isAuth && (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                                            <Check size={11} /> Signed In ({s?.cookie_count} cookies)
+                                                        </span>
+                                                    )}
+                                                    {isExp && (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                                                            <AlertCircle size={11} /> Session Expired
+                                                        </span>
+                                                    )}
+                                                    {!isAuth && !isExp && (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface-3 text-tertiary border border-border-subtle">
+                                                            Not Signed In
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-secondary">
+                                                    {platform.desc}
+                                                </p>
+                                            </div>
                                         </div>
-                                    );
-                                })}
+                                        <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                                            {activeLoginSite === platform.key ? (
+                                                <button
+                                                    onClick={() => handleSaveSession(platform.key)}
+                                                    disabled={isSavingSession}
+                                                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition cursor-pointer"
+                                                >
+                                                    {isSavingSession ? <Loader2 className="animate-spin" size={13} /> : <Check size={13} />}
+                                                    Save Session
+                                                </button>
+                                            ) : isAuth ? (
+                                                <>
+                                                    <button
+                                                        onClick={() => handleSignIn(platform.key)}
+                                                        className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-primary border border-border-subtle transition cursor-pointer"
+                                                    >
+                                                        Re-login
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleClearSession(platform.key)}
+                                                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition cursor-pointer"
+                                                    >
+                                                        <Trash2 size={12} />
+                                                        {platform.category === "custom" ? "Remove" : "Sign Out"}
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <button
+                                                    onClick={() => handleSignIn(platform.key)}
+                                                    disabled={isOpeningLogin}
+                                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition cursor-pointer"
+                                                >
+                                                    <LogIn size={13} /> Sign In
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })}
 
-                            {/* 4. Custom Site Modal / Expandable Card */}
+                            {displayedPlatforms.length === 0 && (
+                                <div className="p-8 text-center bg-surface-2/30 rounded-xl border border-dashed border-border-subtle text-secondary space-y-2">
+                                    <Globe size={24} className="mx-auto text-tertiary" />
+                                    <p className="text-xs font-medium">No platforms matching current filters or search.</p>
+                                    <button
+                                        onClick={() => {
+                                            setPlatformCategory("all");
+                                            setSiteSearch("");
+                                        }}
+                                        className="text-xs text-accent hover:underline cursor-pointer"
+                                    >
+                                        Reset filters
+                                    </button>
+                                </div>
+                            )}
+
+                            {/* Custom / Private Site Manual Form */}
                             <div className="p-4 bg-surface-2/30 rounded-xl border border-dashed border-border-subtle hover:border-border-focus transition space-y-3">
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-2 text-sm font-semibold text-primary">
-                                        <Globe size={16} className="text-purple-400" />
-                                        <span>Custom Site</span>
+                                        <Plus size={16} className="text-accent" />
+                                        <span>Add Custom / Private Site</span>
                                     </div>
                                     <button
                                         onClick={() => setCustomSiteModalOpen(!customSiteModalOpen)}
-                                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface-2 hover:bg-surface-3 text-primary border border-border-subtle transition"
+                                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface-2 hover:bg-surface-3 text-primary border border-border-subtle transition cursor-pointer"
                                     >
-                                        <Plus size={14} />
                                         {customSiteModalOpen ? "Close Form" : "Add Custom Site"}
                                     </button>
                                 </div>
                                 <p className="text-xs text-secondary">
-                                    Authenticate any video website requiring an account login (such as Vimeo, Udemy, Soundcloud, or educational portals).
+                                    Authenticate any private corporate portal, member stream, or unlisted domain by entering its identifier and login page.
                                 </p>
 
                                 {customSiteModalOpen && (
                                     <div className="pt-3 border-t border-border-subtle space-y-3 animate-in fade-in">
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                             <div className="space-y-1">
-                                                <label className="text-[11px] font-semibold text-secondary">Site Identifier (e.g. vimeo, soundcloud)</label>
+                                                <label className="text-[11px] font-semibold text-secondary">Site Identifier (e.g. internalportal, streamhub)</label>
                                                 <input
                                                     type="text"
-                                                    placeholder="vimeo"
+                                                    placeholder="streamhub"
                                                     value={customSiteName}
                                                     onChange={(e) => setCustomSiteName(e.target.value)}
                                                     className="w-full bg-surface-2 border border-border-subtle rounded-md px-3 py-1.5 text-caption font-semibold outline-none text-primary"
@@ -1536,7 +1583,7 @@ export function SettingsTab({
                                                 <label className="text-[11px] font-semibold text-secondary">Login URL (must begin with https://)</label>
                                                 <input
                                                     type="url"
-                                                    placeholder="https://vimeo.com/log_in"
+                                                    placeholder="https://streamhub.internal/login"
                                                     value={customSiteUrl}
                                                     onChange={(e) => setCustomSiteUrl(e.target.value)}
                                                     className="w-full bg-surface-2 border border-border-subtle rounded-md px-3 py-1.5 text-caption font-semibold outline-none text-primary"

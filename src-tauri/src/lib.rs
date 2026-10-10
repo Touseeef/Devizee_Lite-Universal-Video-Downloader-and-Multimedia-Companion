@@ -1323,6 +1323,7 @@ pub fn run() {
             auth::get_session_status,
             auth::get_all_sessions,
             auth::clear_session,
+            auth::resolve_site_from_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

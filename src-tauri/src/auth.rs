@@ -253,31 +253,176 @@ pub fn is_session_authenticated(site: &str) -> bool {
     status.is_authenticated && !status.is_expired
 }
 
-/// Matches a video URL to a supported site identifier ("youtube", "coursera", or custom site).
-pub fn get_site_for_url(url: &str) -> Option<String> {
+/// Preconfigured default login URLs and titles for platforms frequently requiring auth.
+pub fn get_default_login_url(site: &str) -> Option<(&'static str, &'static str)> {
+    match site.to_lowercase().as_str() {
+        "youtube" => Some((
+            "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/",
+            "YouTube / Google Account",
+        )),
+        "coursera" => Some((
+            "https://www.coursera.org/?authMode=login",
+            "Coursera",
+        )),
+        "instagram" => Some((
+            "https://www.instagram.com/accounts/login/",
+            "Instagram",
+        )),
+        "tiktok" => Some((
+            "https://www.tiktok.com/login",
+            "TikTok",
+        )),
+        "twitter" | "x" => Some((
+            "https://x.com/i/flow/login",
+            "Twitter / X",
+        )),
+        "reddit" => Some((
+            "https://www.reddit.com/login/",
+            "Reddit",
+        )),
+        "facebook" => Some((
+            "https://www.facebook.com/login/",
+            "Facebook",
+        )),
+        "vimeo" => Some((
+            "https://vimeo.com/log_in",
+            "Vimeo",
+        )),
+        "udemy" => Some((
+            "https://www.udemy.com/join/login-popup/",
+            "Udemy",
+        )),
+        "soundcloud" => Some((
+            "https://soundcloud.com/signin",
+            "SoundCloud",
+        )),
+        "twitch" => Some((
+            "https://www.twitch.tv/login",
+            "Twitch",
+        )),
+        "patreon" => Some((
+            "https://www.patreon.com/login",
+            "Patreon",
+        )),
+        "bilibili" => Some((
+            "https://passport.bilibili.com/login",
+            "Bilibili",
+        )),
+        "dailymotion" => Some((
+            "https://www.dailymotion.com/signin",
+            "Dailymotion",
+        )),
+        "linkedin" => Some((
+            "https://www.linkedin.com/login",
+            "LinkedIn",
+        )),
+        "pinterest" => Some((
+            "https://www.pinterest.com/login/",
+            "Pinterest",
+        )),
+        _ => None,
+    }
+}
+
+/// Universal domain extractor: cleanly derives the platform key from any URL among the 1800+ supported sites.
+pub fn extract_site_key_from_url(url: &str) -> Option<String> {
     let lower = url.to_lowercase();
     if lower.contains("youtube.com") || lower.contains("youtu.be") {
-        Some("youtube".to_string())
-    } else if lower.contains("coursera.org") {
-        Some("coursera".to_string())
-    } else {
-        // Check custom sites by matching file stems in cookies directory
-        let cookies_dir = get_cookies_dir();
-        if let Ok(entries) = std::fs::read_dir(&cookies_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("txt") {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        let stem_clean = stem.to_lowercase();
-                        if !stem_clean.is_empty() && lower.contains(&stem_clean) {
-                            return Some(stem.to_string());
-                        }
+        return Some("youtube".to_string());
+    }
+    if lower.contains("twitter.com") || lower.contains("x.com") {
+        return Some("twitter".to_string());
+    }
+    if lower.contains("instagram.com") {
+        return Some("instagram".to_string());
+    }
+    if lower.contains("tiktok.com") {
+        return Some("tiktok".to_string());
+    }
+    if lower.contains("coursera.org") {
+        return Some("coursera".to_string());
+    }
+    if lower.contains("reddit.com") {
+        return Some("reddit".to_string());
+    }
+    if lower.contains("facebook.com") {
+        return Some("facebook".to_string());
+    }
+    if lower.contains("vimeo.com") {
+        return Some("vimeo".to_string());
+    }
+    if lower.contains("udemy.com") {
+        return Some("udemy".to_string());
+    }
+    if lower.contains("soundcloud.com") {
+        return Some("soundcloud".to_string());
+    }
+    if lower.contains("twitch.tv") {
+        return Some("twitch".to_string());
+    }
+    if lower.contains("patreon.com") {
+        return Some("patreon".to_string());
+    }
+    if lower.contains("bilibili.com") {
+        return Some("bilibili".to_string());
+    }
+    if lower.contains("dailymotion.com") {
+        return Some("dailymotion".to_string());
+    }
+
+    // Generic host parsing for all 1800+ sites supported by yt-dlp
+    if let Ok(parsed) = tauri::Url::parse(url) {
+        if let Some(host) = parsed.host_str() {
+            let host_clean = host.trim_start_matches("www.");
+            let parts: Vec<&str> = host_clean.split('.').collect();
+            if parts.len() >= 2 {
+                let stem = if parts.len() >= 3 && (parts[parts.len() - 2] == "co" || parts[parts.len() - 2] == "com") {
+                    parts[parts.len() - 3]
+                } else {
+                    parts[parts.len() - 2]
+                };
+                let clean: String = stem.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-').collect();
+                if !clean.is_empty() {
+                    return Some(clean);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Matches any video URL to an authenticated site session if available.
+pub fn get_site_for_url(url: &str) -> Option<String> {
+    if let Some(site) = extract_site_key_from_url(url) {
+        let cookie_path = get_cookie_file_path(&site);
+        if cookie_path.exists() {
+            return Some(site);
+        }
+        if site == "twitter" {
+            let x_path = get_cookie_file_path("x");
+            if x_path.exists() {
+                return Some("x".to_string());
+            }
+        }
+    }
+
+    // Check custom cookie files in directory
+    let lower = url.to_lowercase();
+    let cookies_dir = get_cookies_dir();
+    if let Ok(entries) = std::fs::read_dir(&cookies_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("txt") {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    let stem_clean = stem.to_lowercase();
+                    if !stem_clean.is_empty() && lower.contains(&stem_clean) {
+                        return Some(stem.to_string());
                     }
                 }
             }
         }
-        None
     }
+    None
 }
 
 /// Returns yt-dlp arguments for an authenticated session:
@@ -303,6 +448,11 @@ pub fn get_authenticated_cookie_args(url: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
+pub fn resolve_site_from_url(url: String) -> Option<String> {
+    extract_site_key_from_url(&url)
+}
+
+#[tauri::command]
 pub async fn open_in_app_login(
     site: String,
     custom_url: Option<String>,
@@ -313,23 +463,23 @@ pub async fn open_in_app_login(
         return Err("Site identifier cannot be empty".to_string());
     }
 
-    let (login_url, display_title) = match clean_site.as_str() {
-        "youtube" => (
-            "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/".to_string(),
-            "YouTube / Google Account".to_string(),
-        ),
-        "coursera" => (
-            "https://www.coursera.org/?authMode=login".to_string(),
-            "Coursera".to_string(),
-        ),
-        _ => {
-            let url = custom_url
-                .ok_or_else(|| "A login URL is required for custom sites".to_string())?;
-            if !url.starts_with("http://") && !url.starts_with("https://") {
-                return Err("Login URL must begin with http:// or https://".to_string());
-            }
-            (url, format!("Custom Site ({})", clean_site))
-        }
+    let (login_url, display_title) = if let Some(custom) = custom_url {
+        let trimmed = custom.trim();
+        let valid_url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else {
+            format!("https://{}", trimmed)
+        };
+        (valid_url, format!("Site ({})", clean_site))
+    } else if let Some((url, title)) = get_default_login_url(&clean_site) {
+        (url.to_string(), title.to_string())
+    } else if clean_site.starts_with("http://") || clean_site.starts_with("https://") {
+        (clean_site.clone(), "Web Login".to_string())
+    } else {
+        (
+            format!("https://{}.com/", clean_site),
+            format!("Site ({})", clean_site),
+        )
     };
 
     let window_label = format!("devizee_auth_{}", clean_site);
@@ -404,9 +554,18 @@ pub fn get_session_status(site: String) -> Result<SessionStatus, String> {
 #[tauri::command]
 pub fn get_all_sessions() -> Result<Vec<SessionStatus>, String> {
     let mut sessions = Vec::new();
-    // Default known sites
-    sessions.push(check_session_status("youtube"));
-    sessions.push(check_session_status("coursera"));
+    let mut seen = std::collections::HashSet::new();
+
+    let default_sites = [
+        "youtube", "coursera", "instagram", "tiktok", "twitter",
+        "reddit", "vimeo", "udemy", "patreon", "facebook", "soundcloud", "twitch",
+    ];
+
+    for s in default_sites {
+        let status = check_session_status(s);
+        seen.insert(s.to_string());
+        sessions.push(status);
+    }
 
     let cookies_dir = get_cookies_dir();
     if let Ok(entries) = std::fs::read_dir(&cookies_dir) {
@@ -415,7 +574,8 @@ pub fn get_all_sessions() -> Result<Vec<SessionStatus>, String> {
             if path.extension().and_then(|e| e.to_str()) == Some("txt") {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                     let stem_clean = stem.to_lowercase();
-                    if stem_clean != "youtube" && stem_clean != "coursera" && !stem_clean.is_empty() {
+                    if !seen.contains(&stem_clean) && !stem_clean.is_empty() {
+                        seen.insert(stem_clean.clone());
                         sessions.push(check_session_status(&stem_clean));
                     }
                 }

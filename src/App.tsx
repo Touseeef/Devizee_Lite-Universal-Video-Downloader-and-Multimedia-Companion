@@ -5,7 +5,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AlertCircle, KeyRound, ExternalLink, ShieldAlert, X, Sparkles, Globe, Sliders } from "lucide-react";
+import { AlertCircle, KeyRound, ExternalLink, ShieldAlert, X, Sparkles, Globe, Sliders, Loader2, LogIn } from "lucide-react";
 
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -2043,6 +2043,42 @@ function detectAudioMime(arr: Uint8Array): string {
     analyzeUrl(url, browserId);
   };
 
+  const [isInAppSigningIn, setIsInAppSigningIn] = useState(false);
+
+  const handleInAppSignIn = async () => {
+    if (!url.trim()) return;
+    setIsInAppSigningIn(true);
+    try {
+      const detected = await invoke<string | null>("resolve_site_from_url", { url: url.trim() });
+      const siteKey = detected || "custom";
+      await invoke("open_in_app_login", { site: siteKey, customUrl: url.trim() });
+    } catch (err: any) {
+      console.error("Failed to open in-app login window:", err);
+    } finally {
+      setIsInAppSigningIn(false);
+    }
+  };
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    listen<any>("auth-session-updated", (event) => {
+      if (event.payload?.is_authenticated && !event.payload?.is_expired) {
+        if (fetchError.startsWith("AUTH_REQUIRED:") || fetchError.startsWith("AUTH_EXPIRED:")) {
+          setFetchError("");
+          if (url.trim()) {
+            analyzeUrl(url.trim());
+          }
+        }
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [fetchError, url]);
+
   const handleAnalyze = async (e?: React.FormEvent, directUrl?: string) => {
     if (e && e.preventDefault) e.preventDefault();
     const targetUrl = directUrl !== undefined ? directUrl : url;
@@ -2909,7 +2945,7 @@ function detectAudioMime(arr: Uint8Array): string {
           />
 
           {fetchError && (
-            fetchError.startsWith("AUTH_REQUIRED:") ? (
+            (fetchError.startsWith("AUTH_REQUIRED:") || fetchError.startsWith("AUTH_EXPIRED:")) ? (
               <div className="bg-surface-2 border border-amber-500/30 rounded-lg p-5 shadow-lg animate-in fade-in duration-200">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
@@ -2918,14 +2954,14 @@ function detectAudioMime(arr: Uint8Array): string {
                     </div>
                     <div className="space-y-2">
                       <h4 className="text-body font-semibold text-primary flex items-center gap-2">
-                        Account Login Required (Cookie Authentication)
+                        {fetchError.startsWith("AUTH_EXPIRED:") ? "Account Session Expired (Re-login Required)" : "Account Login Required (Cookie Authentication)"}
                       </h4>
                       <p className="text-body-sm text-secondary leading-relaxed">
-                        This video requires an account login, age verification, or session cookies (YouTube age-gate, Instagram, TikTok, Twitter/X, Reddit, etc.).
-                        Devizee can read your local browser's session cookies on-demand to resolve this media.
+                        This media requires an account login, age verification, or private session cookies (YouTube, Coursera, Instagram, TikTok, Twitter/X, Reddit, etc.).
+                        Devizee provides secure in-app WebView authentication with Windows EFS encryption, avoiding Chrome/Edge database locks.
                       </p>
                       <div className="text-caption text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded px-2.5 py-1.5 mt-1">
-                        ⚠️ <strong>Account Safety Advisory:</strong> Using cookies from your personal account may cause services like YouTube or Instagram to flag automated activity or prompt for bot verification. Using a secondary browser or a dedicated account for downloads is recommended.
+                        🔒 <strong>Zero Passwords Stored:</strong> Session cookies are encrypted at-rest and only readable by your Windows user account.
                       </div>
                     </div>
                   </div>
@@ -2940,8 +2976,26 @@ function detectAudioMime(arr: Uint8Array): string {
 
                 <div className="mt-4 pt-3 border-t border-border-subtle flex flex-wrap items-center gap-2">
                   <span className="text-caption font-semibold text-secondary mr-1">
-                    One-Click Connect:
+                    Sign In:
                   </span>
+                  <button
+                    onClick={handleInAppSignIn}
+                    disabled={isInAppSigningIn}
+                    className="px-3.5 py-1.5 rounded-md bg-accent hover:bg-accent-hover text-white text-caption font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {isInAppSigningIn ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}
+                    Sign In In-App (Recommended)
+                  </button>
+                  <button
+                    onClick={() => {
+                      setActiveTab("settings");
+                      window.dispatchEvent(new CustomEvent("devizee-navigate-settings", { detail: { section: "accounts" } }));
+                    }}
+                    className="px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-elevated border border-border-subtle text-primary text-caption font-semibold transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <KeyRound size={13} />
+                    Accounts &amp; Sessions
+                  </button>
                   {installedBrowsers.length > 0 ? (
                     installedBrowsers.map((b) => {
                       const name = b === "chrome" ? "Chrome"
@@ -2954,47 +3008,20 @@ function detectAudioMime(arr: Uint8Array): string {
                         <button
                           key={b}
                           onClick={() => handleQuickAuthWithBrowser(b)}
-                          className="px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-caption font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] flex items-center gap-1.5"
+                          className="px-2.5 py-1 rounded-md bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 text-amber-300 text-caption font-medium transition-all flex items-center gap-1"
                         >
-                          <Sparkles size={13} />
+                          <Sparkles size={12} />
                           Use {name} Session
                         </button>
                       );
                     })
-                  ) : (
-                    <>
-                      <button
-                        onClick={() => handleQuickAuthWithBrowser("chrome")}
-                        className="px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-caption font-semibold transition-all hover:scale-[1.02] flex items-center gap-1.5"
-                      >
-                        <Sparkles size={13} />
-                        Use Chrome Session
-                      </button>
-                      <button
-                        onClick={() => handleQuickAuthWithBrowser("edge")}
-                        className="px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-caption font-semibold transition-all hover:scale-[1.02] flex items-center gap-1.5"
-                      >
-                        <Sparkles size={13} />
-                        Use Edge Session
-                      </button>
-                    </>
-                  )}
+                  ) : null}
 
-                  <button
-                    onClick={() => {
-                      setActiveTab("settings");
-                      window.dispatchEvent(new CustomEvent("devizee-navigate-settings", { detail: { section: "accounts" } }));
-                    }}
-                    className="px-3 py-1.5 rounded-md bg-accent hover:bg-accent-hover text-white text-caption font-semibold transition-all flex items-center gap-1.5 ml-auto cursor-pointer"
-                  >
-                    <KeyRound size={13} />
-                    Open Accounts &amp; Sessions
-                  </button>
                   <button
                     onClick={() => {
                       if (url) openUrl(url).catch(() => {});
                     }}
-                    className="px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-elevated border border-border-subtle text-secondary hover:text-primary text-caption font-medium transition-colors flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-elevated border border-border-subtle text-secondary hover:text-primary text-caption font-medium transition-colors flex items-center gap-1.5 ml-auto"
                   >
                     <ExternalLink size={13} />
                     Open in Browser
