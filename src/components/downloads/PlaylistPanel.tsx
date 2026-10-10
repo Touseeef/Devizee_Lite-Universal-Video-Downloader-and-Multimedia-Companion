@@ -397,14 +397,22 @@ export function PlaylistPanel({
                             return (
                                 <div
                                     key={entry.id}
-                                    className={`flex flex-col p-2.5 rounded-md transition-all bg-surface-1 shadow-sm border border-border-subtle ${isItemActive ? "ring-1 ring-accent border-accent/60 bg-accent/5" : ""
+                                    onClick={() => {
+                                        onPlayVideo(entry);
+                                        if (!isSelected) toggleItem(entry.id);
+                                    }}
+                                    className={`flex flex-col p-2.5 rounded-md transition-all bg-surface-1 shadow-sm border border-border-subtle cursor-pointer hover:border-accent/40 ${isItemActive ? "ring-1 ring-accent border-accent/60 bg-accent/5" : ""
                                         }`}
                                 >
                                     <div className="flex items-center gap-2.5">
                                         <input
                                             type="checkbox"
                                             checked={isSelected}
-                                            onChange={() => toggleItem(entry.id)}
+                                            onChange={(e) => {
+                                                e.stopPropagation();
+                                                toggleItem(entry.id);
+                                            }}
+                                            onClick={(e) => e.stopPropagation()}
                                             className="w-3.5 h-3.5 rounded text-accent accent-accent cursor-pointer"
                                         />
                                         <span className="text-caption text-tertiary w-5 text-right font-mono text-[11px]">

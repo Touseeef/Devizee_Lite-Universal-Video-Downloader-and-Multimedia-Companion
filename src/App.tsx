@@ -1955,12 +1955,13 @@ function detectAudioMime(arr: Uint8Array): string {
             if (thisSeq !== analysisSeqRef.current) return;
             setPlaylistInfo(plInfo);
             setShowPlaylistSection(true);
-            // Default select only the active song, not the whole playlist
-            if (videoId) {
-              setSelectedPlaylistItems(new Set([videoId]));
-            } else if (plInfo.entries.length > 0) {
-              setSelectedPlaylistItems(new Set([plInfo.entries[0].id]));
-            }
+            // Default select only the active song if user has not yet made a selection
+            setSelectedPlaylistItems((prev) => {
+              if (prev.size > 0) return prev;
+              if (videoId) return new Set([videoId]);
+              if (plInfo.entries.length > 0) return new Set([plInfo.entries[0].id]);
+              return prev;
+            });
           })
           .catch((plErr) => {
             console.error("Playlist error:", plErr);
@@ -2064,7 +2065,11 @@ function detectAudioMime(arr: Uint8Array): string {
     let unlisten: (() => void) | null = null;
     listen<any>("auth-session-updated", (event) => {
       if (event.payload?.is_authenticated && !event.payload?.is_expired) {
-        if (fetchError.startsWith("AUTH_REQUIRED:") || fetchError.startsWith("AUTH_EXPIRED:")) {
+        if (
+          fetchError.startsWith("AUTH_REQUIRED:") ||
+          fetchError.startsWith("AUTH_EXPIRED:") ||
+          fetchError.startsWith("Age verification required:")
+        ) {
           setFetchError("");
           if (url.trim()) {
             analyzeUrl(url.trim());
@@ -2411,10 +2416,24 @@ function detectAudioMime(arr: Uint8Array): string {
     }
   };
 
+  const KNOWN_MEDIA_EXTS = ["mp4", "webm", "mkv", "mov", "avi", "flv", "wmv", "mp3", "m4a", "wav", "flac", "opus", "aac"];
+  const extractExtFromRecord = (record: DownloadRecord, isAudio: boolean): string => {
+    if (record.file_path) {
+      const match = record.file_path.match(/\.([a-zA-Z0-9]{2,5})(?:\?|#|$)/);
+      if (match && KNOWN_MEDIA_EXTS.includes(match[1].toLowerCase())) {
+        return match[1].toLowerCase();
+      }
+    }
+    const matchFmt = record.format.match(/\b(mp4|webm|mkv|mov|avi|flv|wmv|mp3|m4a|wav|flac|opus|aac)\b/i);
+    if (matchFmt) return matchFmt[1].toLowerCase();
+    const matchFmtId = (record.format_id || "").match(/\b(mp4|webm|mkv|mov|avi|flv|wmv|mp3|m4a|wav|flac|opus|aac)\b/i);
+    if (matchFmtId) return matchFmtId[1].toLowerCase();
+    return isAudio ? "mp3" : "mp4";
+  };
+
   const handleRetryDownload = async (record: DownloadRecord) => {
     const isAudio = isAudioFormat(record.format);
-    const extMatch = record.format.match(/\(([A-Z0-9]+)\)/i);
-    const ext = extMatch ? extMatch[1].toLowerCase() : (isAudio ? "mp3" : "mp4");
+    const ext = extractExtFromRecord(record, isAudio);
     const clipMatch = record.format.match(/\[Clip\s+([^-\]]+)-([^\]]+)\]/i);
     let retrySections: string | null = null;
     if (clipMatch) {
@@ -2534,8 +2553,7 @@ function detectAudioMime(arr: Uint8Array): string {
   // so no backend changes are needed — we just pass the fresh URL through.
   const handleRefreshUrl = async (record: DownloadRecord, newUrl: string) => {
     const isAudio = isAudioFormat(record.format);
-    const extMatch = record.format.match(/\(([A-Z0-9]+)\)/i);
-    const ext = extMatch ? extMatch[1].toLowerCase() : (isAudio ? "mp3" : "mp4");
+    const ext = extractExtFromRecord(record, isAudio);
     const clipMatch = record.format.match(/\[Clip\s+([^-\]]+)-([^\]]+)\]/i);
     let refreshSections: string | null = null;
     if (clipMatch) {
@@ -2582,6 +2600,24 @@ function detectAudioMime(arr: Uint8Array): string {
       ? `${settings.proxyProtocol}://${settings.proxyHost}:${settings.proxyPort}`
       : null;
 
+    // Preserve custom directory on refresh
+    let refreshBaseDir = settings.saveFolder;
+    let refreshVideoDir = settings.videoFolder || null;
+    let refreshAudioDir = settings.audioFolder || null;
+
+    if (record.file_path) {
+      let cleaned = record.file_path.replace(/\\/g, "/").trim();
+      cleaned = cleaned.replace(/\/+$/, "");
+      const lastSlash = cleaned.lastIndexOf("/");
+      const hasExt = /\.[a-zA-Z0-9]{2,5}$/.test(cleaned);
+      const folder = hasExt && lastSlash > 0 ? cleaned.substring(0, lastSlash) : cleaned;
+      if (folder) {
+        refreshBaseDir = folder;
+        refreshVideoDir = folder;
+        refreshAudioDir = folder;
+      }
+    }
+
     try {
       await invoke("start_download", {
         taskId: record.id,
@@ -2591,9 +2627,9 @@ function detectAudioMime(arr: Uint8Array): string {
         formatLabel: record.format,
         isAudioOnly: isAudio,
         ext: ext,
-        baseDir: settings.saveFolder,
-        videoDir: settings.videoFolder,
-        audioDir: settings.audioFolder,
+        baseDir: refreshBaseDir,
+        videoDir: refreshVideoDir,
+        audioDir: refreshAudioDir,
         docsDir: settings.generalFolder,
         compDir: settings.compressedFolder,
         progDir: settings.programsFolder,

@@ -108,6 +108,8 @@ pub fn write_netscape_cookies(
         // Domain & include_subdomains flag
         let (domain, flag) = if domain_raw.starts_with('.') {
             (domain_raw.to_string(), "TRUE")
+        } else if domain_raw.contains('.') && domain_raw.parse::<std::net::IpAddr>().is_err() {
+            (format!(".{}", domain_raw), "TRUE")
         } else {
             (domain_raw.to_string(), "FALSE")
         };
@@ -577,11 +579,17 @@ pub async fn open_in_app_login(
     win.on_window_event(move |event| {
         match event {
             tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
-                if let Ok(cookies) = win_for_event.cookies() {
-                    let _ = write_netscape_cookies(&site_for_event, &cookies);
-                    let status = check_session_status(&site_for_event);
-                    let _ = app_for_event.emit("auth-session-updated", status);
-                }
+                let win_clone = win_for_event.clone();
+                let site_clone = site_for_event.clone();
+                let app_clone = app_for_event.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+                    if let Ok(cookies) = win_clone.cookies() {
+                        let _ = write_netscape_cookies(&site_clone, &cookies);
+                        let status = check_session_status(&site_clone);
+                        let _ = app_clone.emit("auth-session-updated", status);
+                    }
+                });
             }
             _ => {}
         }

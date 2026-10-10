@@ -619,6 +619,19 @@ pub async fn start_download(
     let yt_dlp_path = get_yt_dlp_path(&app)?;
     let ffmpeg_path_opt = get_ffmpeg_path(&app);
 
+    const VALID_EXTENSIONS: &[&str] = &[
+        "mp4", "webm", "mkv", "mov", "avi", "flv", "wmv",
+        "mp3", "m4a", "wav", "flac", "opus", "aac", "ogg"
+    ];
+    let ext_lower = ext.to_lowercase();
+    let ext = if VALID_EXTENSIONS.contains(&ext_lower.as_str()) {
+        ext_lower
+    } else if is_audio_only {
+        "mp3".to_string()
+    } else {
+        "mp4".to_string()
+    };
+
     let download_dir = resolve_output_dir(
         &app,
         base_dir.clone(),
@@ -876,11 +889,8 @@ pub async fn start_download(
                 Some("Merger:-c:a aac -b:a 192k -movflags +faststart")
             } else if ext == "mov" || ext == "m4a" {
                 Some("Merger:-movflags +faststart")
-            } else if ext == "webm" {
-                // Transcode fallback for WebM containers if non-VP9/Opus streams were selected
-                Some("Merger:-c:v libvpx-vp9 -c:a libopus")
             } else {
-                // Native open web formats (MKV) do not require transcoding
+                // Open web formats (WebM, MKV) do not require transcoding; native stream-copy muxing takes <1 second
                 None
             };
 
@@ -893,9 +903,10 @@ pub async fn start_download(
                 "--no-colors",
                 "--progress-template",
                 progress_template,
+                "--print",
+                "after_move:filepath",
                 "-o",
                 &out_template_str,
-                "--force-overwrites",
                 "--no-playlist",
                 "--no-warnings",
                 "--force-ipv4",
@@ -1041,7 +1052,12 @@ pub async fn start_download(
                 download_dir.clone()
             };
             let _ = std::fs::create_dir_all(&subs_dir);
-            cmd.args(["-P", &format!("subtitle:{}", subs_dir.to_string_lossy())]);
+            cmd.args([
+                "-P",
+                &format!("subtitle:{}", subs_dir.to_string_lossy()),
+                "-o",
+                &format!("subtitle:{}/%(title)s.%(ext)s", subs_dir.to_string_lossy()),
+            ]);
 
             let langs = subtitle_languages
                 .as_deref()
@@ -1783,6 +1799,22 @@ pub async fn start_download(
                                     None,
                                 );
                             }
+                        }
+                    }
+                } else if !line.starts_with('[') && !line.starts_with("DEVIZEE_") && !line.is_empty() {
+                    let trimmed = line.trim().trim_matches('"');
+                    let p = std::path::Path::new(trimmed);
+                    if p.is_absolute() {
+                        let is_aux = trimmed.ends_with(".vtt")
+                            || trimmed.ends_with(".srt")
+                            || trimmed.ends_with(".lrc")
+                            || trimmed.ends_with(".jpg")
+                            || trimmed.ends_with(".webp")
+                            || trimmed.ends_with(".png")
+                            || trimmed.ends_with(".part")
+                            || trimmed.ends_with(".ytdl");
+                        if !is_aux {
+                            final_file_path = Some(trimmed.to_string());
                         }
                     }
                 }

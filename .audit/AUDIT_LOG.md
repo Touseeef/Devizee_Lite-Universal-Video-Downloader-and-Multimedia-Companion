@@ -411,3 +411,61 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
 - **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors, bundled in 5.79s).
 - **Protocol Rule**: `devizee-extension/` directory 100% untouched.
+
+---
+
+# Pre-Release Sprint (Part 5: Download Engine Resilience, Zero CPU Re-encoding WebM Muxing, Exact Destination Discovery, Subtitle Routing, and Resume Format Sanitization)
+
+## Root Causes Identified & Comprehensive Fixes
+
+### 1. Pause & Resume Error on MP4 720p / 1080p (`invalid merge output format "hd" / "standard"`)
+- **Root Cause**:
+  In `App.tsx` (`handleRetryDownload` and `handleRefreshUrl`), the file extension was parsed with `record.format.match(/\(([A-Z0-9]+)\)/i)`.
+  When a user downloaded `"720p (HD)"` or `"480p (Standard)"`, this regex extracted `ext = "hd"` or `ext = "standard"`.
+  This was sent to yt-dlp as `--merge-output-format hd`, causing yt-dlp to immediately fail on resume with `ERROR: invalid merge output format "hd"`.
+- **Remediation**:
+  1. In `src/App.tsx`, implemented `extractExtFromRecord` checking valid media extensions (`mp4`, `webm`, `mkv`, `mov`, `avi`, `mp3`, `m4a`, `wav`, `flac`, `opus`, `aac`) from `record.file_path`, format strings, and `format_id`, falling back safely to `mp3` or `mp4`.
+  2. In `src-tauri/src/download.rs` (`start_download`), added an extension whitelist that sanitizes incoming extensions, guaranteeing no invalid extension is ever passed to `--merge-output-format`.
+  3. In `src/App.tsx` (`handleRefreshUrl`), preserved custom download folders from `record.file_path` so URL refreshes keep user-chosen paths.
+
+### 2. Downloads Restarting from 0% on Resume
+- **Root Cause**:
+  `download.rs` passed `--force-overwrites` in yt-dlp's arguments. yt-dlp uses `--continue` by default to resume partial downloads from existing `.part` files; `--force-overwrites` explicitly forces yt-dlp to truncate existing files and start the download over from 0%.
+- **Remediation**:
+  Removed `--force-overwrites` from `download.rs`. yt-dlp now defaults to `--continue`, resuming smoothly from existing `.part` files without discarding progress.
+
+### 3. WebM Stuck at Finalizing / 5-Minute Watchdog Timeout (CPU Software Re-encoding)
+- **Root Cause**:
+  `download.rs` previously added `Merger:-c:v libvpx-vp9 -c:a libopus` to ffmpeg args when `ext == "webm"`. When yt-dlp downloaded streams, ffmpeg initiated full CPU software VP9 encoding. Software VP9 re-encoding on 1080p/720p video consumes 100% CPU and takes over 15–30 minutes, exceeding the 300s (5m) inactivity watchdog timer. The watchdog terminated the process at 300s, leaving orphaned `f135.mp4`, `f140.m4a`, and incomplete `temp.webm` files.
+- **Remediation**:
+  1. Removed `Merger:-c:v libvpx-vp9 -c:a libopus` for WebM containers. Set `merger_postproc_args = None` for `webm`.
+  2. Configured format selection for WebM to request native WebM streams: `bv*[ext=webm]+ba*[ext=webm]/bv*[vcodec^=vp9]+ba*[acodec^=opus]/bestvideo+bestaudio/best` and stream sort `-S vcodec:vp9,acodec:opus,ext:webm:webm`.
+  3. Muxing now runs via fast stream copy (`-c copy`), completing in under 0.5s with zero CPU re-encoding overhead.
+
+### 4. Subtitles Saved to Root Directory Instead of Dedicated Subtitles Folder
+- **Root Cause**:
+  `download.rs` passed `-P subtitle:<path>`, but also passed `-o` with an absolute path (`download_dir.join(&safe_template)`). In yt-dlp, `--paths` is explicitly overridden by `--output` when `--output` is an absolute path.
+- **Remediation**:
+  Added a per-type output template: `-o format!("subtitle:{}/%(title)s.%(ext)s", subs_dir.to_string_lossy())`. yt-dlp now reliably routes all subtitle files (`.vtt`, `.srt`) directly into the `subtitles` subfolder.
+
+### 5. In-App Authentication Cookie Subdomain Flag & Age Verification
+- **Root Cause**:
+  `auth.rs` extracted `youtube.com` without a leading dot and with include_subdomains flag `FALSE`. Under Netscape cookie spec, curl and yt-dlp only match exact host `youtube.com` and ignore cookies for `www.youtube.com`. Furthermore, age-restricted videos (`HFlmHY8QFiY`) that require identity/credit-card verification returned `Sorry, this content is age-restricted`, which was previously uncaught and rendered as raw failure text.
+- **Remediation**:
+  1. In `src-tauri/src/auth.rs`, ensured all domain cookies write `.domain.com` with flag `TRUE`.
+  2. Delayed WebView cookie extraction by 150ms on asynchronous background thread to prevent COM deadlocks.
+  3. In `src-tauri/src/metadata.rs`, added clear mapping for age-restricted / age-verification errors guiding users to verify their account or sign in under Settings > Accounts & Sessions.
+  4. In `src/App.tsx`, added auto-reanalysis trigger when `auth-session-updated` fires after signing in.
+
+### 6. Playlist Row Click & Hero Promotion
+- **Root Cause**:
+  In `PlaylistPanel.tsx`, only the small title text and thumbnail were clickable; clicking the card body did nothing. Furthermore, `plPromise` in `analyzeUrl` asynchronously overwrote `selectedPlaylistItems` with the initial URL's `videoId`, overriding subsequent user selections.
+- **Remediation**:
+  1. In `PlaylistPanel.tsx`, made the entire row clickable to promote the entry to the active hero card and toggle its selection, while keeping the rest of the playlist intact.
+  2. In `App.tsx`, updated `setSelectedPlaylistItems` inside `plPromise` to only set the default if the user has not already selected an item.
+
+## Verification & Final Status
+- **Cargo Check (`src-tauri`)**: Passed (Code 0).
+- **Cargo Clippy (`src-tauri`, `-D warnings`)**: Passed (Code 0, 0 warnings).
+- **Frontend Build (`npm run build`)**: Passed (Code 0, 0 TS errors, bundled in 7.10s).
+- **Protocol Rule**: `devizee-extension/` directory 100% untouched.

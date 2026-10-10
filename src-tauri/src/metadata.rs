@@ -96,47 +96,37 @@ pub fn is_known_drm_service(url: &str) -> bool {
 pub fn sanitize_media_url_for_metadata(url: &str) -> String {
     let trimmed = url.trim();
     if trimmed.contains("youtube.com") || trimmed.contains("youtu.be") {
+        let extract_11 = |s: &str| -> Option<String> {
+            let clean = s.split(['?', '&', '/', '#']).next().unwrap_or(s).trim();
+            if clean.len() == 11 && clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                Some(clean.to_string())
+            } else {
+                None
+            }
+        };
+
         if let Some(pos) = trimmed.find("v=") {
-            let rest = &trimmed[pos + 2..];
-            let vid = rest.split('&').next().unwrap_or(rest);
-            let vid_clean = vid.split('?').next().unwrap_or(vid);
-            if vid_clean.len() == 11 {
-                return format!("https://www.youtube.com/watch?v={}", vid_clean);
-            }
-        } else if let Some(pos) = trimmed.find("youtu.be/") {
-            let rest = &trimmed[pos + 9..];
-            let vid = rest
-                .split('?')
-                .next()
-                .unwrap_or(rest)
-                .split('&')
-                .next()
-                .unwrap_or(rest);
-            if vid.len() == 11 {
+            if let Some(vid) = extract_11(&trimmed[pos + 2..]) {
                 return format!("https://www.youtube.com/watch?v={}", vid);
             }
-        } else if let Some(pos) = trimmed.find("shorts/") {
-            let rest = &trimmed[pos + 7..];
-            let vid = rest
-                .split('?')
-                .next()
-                .unwrap_or(rest)
-                .split('&')
-                .next()
-                .unwrap_or(rest);
-            if vid.len() == 11 {
+        }
+        if let Some(pos) = trimmed.find("youtu.be/") {
+            if let Some(vid) = extract_11(&trimmed[pos + 9..]) {
                 return format!("https://www.youtube.com/watch?v={}", vid);
             }
-        } else if let Some(pos) = trimmed.find("embed/") {
-            let rest = &trimmed[pos + 6..];
-            let vid = rest
-                .split('?')
-                .next()
-                .unwrap_or(rest)
-                .split('&')
-                .next()
-                .unwrap_or(rest);
-            if vid.len() == 11 {
+        }
+        if let Some(pos) = trimmed.find("shorts/") {
+            if let Some(vid) = extract_11(&trimmed[pos + 7..]) {
+                return format!("https://www.youtube.com/watch?v={}", vid);
+            }
+        }
+        if let Some(pos) = trimmed.find("embed/") {
+            if let Some(vid) = extract_11(&trimmed[pos + 6..]) {
+                return format!("https://www.youtube.com/watch?v={}", vid);
+            }
+        }
+        if let Some(pos) = trimmed.find("live/") {
+            if let Some(vid) = extract_11(&trimmed[pos + 5..]) {
                 return format!("https://www.youtube.com/watch?v={}", vid);
             }
         }
@@ -246,6 +236,8 @@ pub async fn fetch_video_info(
             || err_lower.contains("sign in to confirm your age")
             || err_lower.contains("only available to registered users")
             || err_lower.contains("age verification")
+            || err_lower.contains("age-restricted")
+            || err_lower.contains("age restricted")
             || err_lower.contains("cookies are needed")
             || err_lower.contains("401 unauthorized")
             || (err_lower.contains("403 forbidden")
@@ -255,11 +247,23 @@ pub async fn fetch_video_info(
                     || url.contains("x.com")
                     || url.contains("coursera.org")))
         {
+            let is_age_issue = err_lower.contains("age-restricted")
+                || err_lower.contains("age restricted")
+                || err_lower.contains("age verification")
+                || err_lower.contains("sign in to confirm your age");
+
             if !auth_cookie_args.is_empty() {
+                if is_age_issue {
+                    return Err("Age verification required: YouTube requires account age-verification (ID or credit card) for this video, or your session has expired. Check https://myaccount.google.com/age-verification and re-sign in under Settings > Accounts & Sessions.".to_string());
+                }
                 if let Some(site) = crate::auth::get_site_for_url(&target_url) {
                     eprintln!("[Devizee Auth] Session for site '{}' has expired or is invalid. Prompting user to re-login.", site);
                     return Err(format!("AUTH_EXPIRED: Your {} session has expired. Please go to Settings > Accounts & Sessions to re-login.", site));
                 }
+            }
+
+            if is_age_issue {
+                return Err("AUTH_REQUIRED: This video is age-restricted. Go to Settings > Accounts & Sessions to Sign In with an adult Google account.".to_string());
             }
             return Err("AUTH_REQUIRED: This video requires you to be signed in. Go to Settings > Accounts & Sessions to Sign In.".to_string());
         } else if err_lower.contains("unable to extract")
