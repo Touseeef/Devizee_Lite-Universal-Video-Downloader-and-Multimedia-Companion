@@ -195,60 +195,22 @@ pub async fn fetch_video_info(
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
     // F-20: 30s timeout so a hung YouTube response can't freeze the UI
-    let mut output = run_command_with_timeout(cmd, 30, "yt-dlp metadata fetch")?;
+    let output = run_command_with_timeout(cmd, 30, "yt-dlp metadata fetch")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let err_lower = stderr.to_lowercase();
 
-        // Automatic cookie fallback:
-        // If cookies were requested but failed due to locked browser cookie DB, DPAPI decryption failure,
-        // or file access permission issues, automatically retry without cookies.
-        if cookies_from_browser.is_some()
-            && (err_lower.contains("could not copy")
-                || err_lower.contains("cookie database")
-                || err_lower.contains("failed to decrypt with dpapi")
-                || err_lower.contains("permission denied"))
-        {
-            let mut retry_cmd = Command::new(&yt_dlp_path);
-            retry_cmd.args([
-                "--dump-single-json",
-                "--no-playlist",
-                "--skip-download",
-                "--no-warnings",
-                "--force-ipv4",
-                "--geo-bypass",
-                "--socket-timeout",
-                "30",
-                "--retries",
-                "3",
-                "--compat-options",
-                "no-youtube-unavailable-videos",
-                "--extractor-args",
-                "youtube:skip=translated_subs,comments",
-            ]);
+        // Check if Chrome/browser cookie database is locked
+        let is_chrome_lock = err_lower.contains("cookie database")
+            || err_lower.contains("could not copy")
+            || err_lower.contains("failed to decrypt with dpapi")
+            || (err_lower.contains("permission denied") && err_lower.contains("cookie"));
 
-            if allow_insecure_ssl == Some(true) {
-                retry_cmd.arg("--no-check-certificates");
-            }
-            retry_cmd.arg("--");
-            retry_cmd.arg(&target_url);
-
-            #[cfg(target_os = "windows")]
-            retry_cmd.creation_flags(0x08000000);
-
-            if let Ok(retry_output) =
-                run_command_with_timeout(retry_cmd, 30, "yt-dlp metadata retry without cookies")
-            {
-                if retry_output.status.success() {
-                    output = retry_output;
-                }
-            }
+        if cookies_from_browser.is_some() && is_chrome_lock {
+            return Err("Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session' in Settings.".to_string());
         }
-    }
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
         let cleaned_error = stderr
             .lines()
             .find(|line| line.starts_with("ERROR:"))
@@ -273,10 +235,36 @@ pub async fn fetch_video_info(
                     || url.contains("twitter.com")
                     || url.contains("x.com")))
         {
-            return Err(format!("AUTH_REQUIRED: {}", cleaned_error));
+            return Err("AUTH_REQUIRED: This video requires an account login, age verification, or session cookies.".to_string());
+        } else if err_lower.contains("unable to extract")
+            || err_lower.contains("nsig extraction")
+            || err_lower.contains("extractor error")
+            || err_lower.contains("signature extraction")
+            || err_lower.contains("js player")
+        {
+            return Err("Update extraction engine: platform changes require updating the engine in Settings.".to_string());
+        } else if err_lower.contains("video unavailable")
+            || err_lower.contains("video is unavailable")
+            || err_lower.contains("unavailable")
+            || err_lower.contains("this video has been removed")
+        {
+            return Err("This video is unavailable, private, or has been removed by the platform.".to_string());
+        } else if err_lower.contains("network")
+            || err_lower.contains("timed out")
+            || err_lower.contains("errno 11001")
+            || err_lower.contains("connection refused")
+        {
+            return Err("Network connection error. Check your internet connection and try again.".to_string());
         }
 
-        return Err(cleaned_error);
+        // Return a clean single-line error without stack traces
+        let first_clean_line = cleaned_error
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("Unable to inspect this link. Please check the URL and try again.")
+            .trim_start_matches("ERROR:")
+            .trim();
+        return Err(first_clean_line.to_string());
     }
 
     let json_val: serde_json::Value = serde_json::from_slice(&output.stdout)
@@ -318,7 +306,7 @@ pub async fn fetch_video_info(
     // handles both landscape (height<=X) and vertical (width<=X, e.g. TikTok/Reels)
     // with /best failsafe so format resolution never errors out on any site.
     video_formats.push(FormatOption {
-        format_id: "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=1080]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo[width<=1080]+bestaudio/best[width<=1080]/best".to_string(),
+        format_id: "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=1080]+bestaudio/best".to_string(),
         label: "1080p (Full HD)".to_string(),
         ext: "mp4".to_string(),
         is_audio_only: false,

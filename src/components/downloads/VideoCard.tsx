@@ -5,7 +5,6 @@ import {
     Bookmark,
     Calendar,
     CheckCircle2,
-    Clock,
     Download,
     Film,
     Folder,
@@ -99,8 +98,8 @@ export function VideoCard({
     settings,
     selectedFormat,
     setSelectedFormat,
-    activeCardTask,
-    onDismissProgress,
+    activeCardTask: _activeCardTask,
+    onDismissProgress: _onDismissProgress,
     t,
     vm,
     isAnalyzing = false,
@@ -238,13 +237,12 @@ export function VideoCard({
     const [customSubtitleName, setCustomSubtitleName] = useState<string | null>(null);
     // Subtitle availability detection from yt-dlp metadata
     const hasSubtitles = videoInfo.has_subtitles ?? (videoInfo.subtitle_languages && videoInfo.subtitle_languages.length > 0);
-    const [includeSubtitles, setIncludeSubtitles] = useState<boolean>(() => Boolean(hasSubtitles));
+    // Subtitles default to OFF (Phase 4)
+    const [includeSubtitles, setIncludeSubtitles] = useState<boolean>(() => Boolean(settings?.downloadSubtitles ?? false));
 
     useEffect(() => {
-        if (videoInfo.has_subtitles !== undefined) {
-            setIncludeSubtitles(Boolean(videoInfo.has_subtitles));
-        }
-    }, [videoInfo.id, videoInfo.has_subtitles]);
+        setIncludeSubtitles(Boolean(settings?.downloadSubtitles ?? false));
+    }, [videoInfo.id, settings?.downloadSubtitles]);
 
     useEffect(() => {
         if (videoElementRef.current) {
@@ -1305,40 +1303,6 @@ export function VideoCard({
                         </div>
                     )}
 
-                    {/* Active Download Progress Card (if actively running) */}
-                    {activeCardTask && (
-                        <div className="p-3 bg-surface-2 rounded-xl border border-border-subtle space-y-2">
-                            <div className="flex items-center justify-between text-caption font-semibold">
-                                <span className="flex items-center gap-1.5 text-primary">
-                                    <Clock size={13} className="text-accent" />
-                                    <span>Task Status: {activeCardTask.status === "muxing" ? "Finalizing (Merging Audio & Video)..." : activeCardTask.status}</span>
-                                </span>
-                                <span className="font-mono text-accent">
-                                    {activeCardTask.status === "muxing" ? "Finalizing" : `${activeCardTask.percent}%`}
-                                </span>
-                            </div>
-                            <div className="w-full bg-surface-3 rounded-full h-1.5 overflow-hidden">
-                                {activeCardTask.status === "muxing" ? (
-                                    <div className="indeterminate-bar h-full w-1/3 bg-accent rounded-full" />
-                                ) : (
-                                    <div
-                                        className="bg-accent h-full transition-all duration-300"
-                                        style={{ width: `${Math.min(100, Math.max(0, activeCardTask.percent))}%` }}
-                                    />
-                                )}
-                            </div>
-                            <div className="flex items-center justify-between text-[11px] text-tertiary">
-                                <span>{activeCardTask.speed || "Calculating..."}</span>
-                                <button
-                                    type="button"
-                                    onClick={onDismissProgress}
-                                    className="text-secondary hover:text-primary cursor-pointer"
-                                >
-                                    Dismiss
-                                </button>
-                            </div>
-                        </div>
-                    )}
                 </div>
             </div>
 

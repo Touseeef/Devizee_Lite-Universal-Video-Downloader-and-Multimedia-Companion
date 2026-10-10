@@ -727,11 +727,11 @@ export function SettingsTab({
                     <SettingToggle
                         title="Download Subtitles & Captions"
                         desc="Automatically download and embed subtitles and platform auto-captions into video files"
-                        checked={settings.downloadSubtitles ?? true}
+                        checked={settings.downloadSubtitles ?? false}
                         onChange={(v) => updateSetting("downloadSubtitles", v)}
                     />
 
-                    {settings.downloadSubtitles !== false && (
+                    {Boolean(settings.downloadSubtitles) && (
                         <>
                             <SettingRow title="Subtitle Languages" desc="Target languages to fetch and embed">
                                 <select

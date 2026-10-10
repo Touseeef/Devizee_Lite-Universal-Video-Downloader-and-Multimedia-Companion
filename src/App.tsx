@@ -515,12 +515,34 @@ export default function App() {
       // Advanced
       customFlags: "",
       logLevel: "info",
-      downloadSubtitles: true,
+      downloadSubtitles: false,
       subtitleLanguages: "en.*,en",
       subtitlesInSubfolder: true,
       allowInsecureSSL: false,
     };
   });
+
+  // Load settings from SQLite database and reconcile with localStorage (Phase 4)
+  useEffect(() => {
+    invoke<Record<string, string>>("get_db_settings")
+      .then((dbSettings) => {
+        if (dbSettings && Object.keys(dbSettings).length > 0) {
+          setSettings((prev: any) => {
+            const merged = { ...prev };
+            for (const [k, v] of Object.entries(dbSettings)) {
+              try {
+                merged[k] = JSON.parse(v);
+              } catch {
+                merged[k] = v;
+              }
+            }
+            localStorage.setItem("devizee_settings", JSON.stringify(merged));
+            return merged;
+          });
+        }
+      })
+      .catch((e) => console.warn("Could not load SQLite settings:", e));
+  }, []);
 
   // Keep refs in sync with latest state / callbacks so the download-progress
   // listener can schedule retries without stale closures.
@@ -532,6 +554,7 @@ export default function App() {
     setSettings((prev: any) => {
       const next = { ...prev, [key]: val };
       localStorage.setItem("devizee_settings", JSON.stringify(next));
+      invoke("save_db_setting", { key, value: JSON.stringify(val) }).catch(() => {});
       return next;
     });
   };
@@ -1970,12 +1993,20 @@ function detectAudioMime(arr: Uint8Array): string {
       if (thisSeq !== analysisSeqRef.current) return;
       setVideoInfo(null);
       const errStr = err ? err.toString() : "Unknown error";
+      const lower = errStr.toLowerCase();
       if (errStr.includes("DRM_PROTECTED")) {
         setFetchError("DRM_PROTECTED: This media or streaming platform uses hardware-level DRM encryption (Widevine / PlayReady). Devizee complies with copyright standards and cannot download from subscription streaming services.");
-      } else if (errStr.startsWith("AUTH_REQUIRED:") || errStr.includes("AUTH_REQUIRED") || errStr.includes("Sign in to confirm") || errStr.includes("login required") || errStr.includes("requires login") || errStr.includes("Private video")) {
+      } else if (errStr.startsWith("AUTH_REQUIRED:") || errStr.includes("AUTH_REQUIRED") || lower.includes("sign in to confirm") || lower.includes("login required") || lower.includes("requires login") || lower.includes("private video")) {
         setFetchError(errStr.startsWith("AUTH_REQUIRED:") ? errStr : `AUTH_REQUIRED: ${errStr}`);
+      } else if (lower.includes("unable to extract") || lower.includes("update extraction engine") || lower.includes("nsig extraction") || lower.includes("js player")) {
+        setFetchError("Update extraction engine: video platform format changed. Please update the engine in Settings.");
+      } else if (lower.includes("no space") || lower.includes("disk full")) {
+        setFetchError("Not enough disk space on the selected storage drive.");
+      } else if (lower.includes("network") || lower.includes("timed out") || lower.includes("errno 11001")) {
+        setFetchError("Network connection error. Check your internet connection and try again.");
       } else {
-        setFetchError(errStr);
+        const cleanMsg = errStr.split("\n")[0].replace(/^ERROR:\s*/i, "").trim();
+        setFetchError(cleanMsg || "Unable to inspect this link. Please check the URL and try again.");
       }
     } finally {
       if (thisSeq === analysisSeqRef.current) {
@@ -2296,7 +2327,7 @@ function detectAudioMime(arr: Uint8Array): string {
         scanAntivirus: settings.scanAntivirus,
         downloadSections: downloadSectionsArg,
         estimatedSizeBytes: estimatedSize,
-        downloadSubtitles: downloadSubtitlesOverride !== undefined ? downloadSubtitlesOverride : (settings.downloadSubtitles ?? true),
+        downloadSubtitles: downloadSubtitlesOverride !== undefined ? downloadSubtitlesOverride : (settings.downloadSubtitles ?? false),
         subtitleLanguages: settings.subtitleLanguages || "all",
         subtitlesInSubfolder: settings.subtitlesInSubfolder ?? true,
         subtitlesDir: settings.subtitlesFolder || null,
@@ -2397,7 +2428,7 @@ function detectAudioMime(arr: Uint8Array): string {
         scanAntivirus: settings.scanAntivirus,
         downloadSections: retrySections,
         estimatedSizeBytes: record.file_size ?? null,
-        downloadSubtitles: settings.downloadSubtitles !== false,
+        downloadSubtitles: settings.downloadSubtitles === true,
         subtitleLanguages: settings.subtitleLanguages || "all",
         subtitlesInSubfolder: settings.subtitlesInSubfolder ?? true,
         subtitlesDir: settings.subtitlesFolder || null,

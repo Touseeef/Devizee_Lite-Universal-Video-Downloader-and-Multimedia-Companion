@@ -805,6 +805,30 @@ fn get_history(state: tauri::State<AppState>) -> Result<Vec<db::DownloadRecord>,
 }
 
 #[tauri::command]
+fn get_db_settings(
+    state: tauri::State<AppState>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let conn = state
+        .db_conn
+        .lock()
+        .map_err(|_| "Database lock poisoned".to_string())?;
+    db::get_all_settings(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_db_setting(
+    key: String,
+    value: String,
+    state: tauri::State<AppState>,
+) -> Result<(), String> {
+    let conn = state
+        .db_conn
+        .lock()
+        .map_err(|_| "Database lock poisoned".to_string())?;
+    db::save_setting(&conn, &key, &value).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn hide_history_item(id: String, state: tauri::State<AppState>) -> Result<(), String> {
     // SEC-10: Handle poisoned lock gracefully
     let conn = state
@@ -1291,6 +1315,8 @@ pub fn run() {
             scan_local_folder,
             get_video_thumbnail,
             update_tray_status,
+            get_db_settings,
+            save_db_setting,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

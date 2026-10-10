@@ -19,6 +19,9 @@ export type TaskStatus =
 
 export type ErrorCode =
   | "network"
+  | "auth_required"
+  | "cookie_locked"
+  | "engine_update_required"
   | "age_restricted"
   | "unavailable"
   | "disk_full"
@@ -121,11 +124,14 @@ export const STATUS_DISPLAY: Record<TaskStatus, StatusDisplay> = {
 };
 
 export const ERROR_MESSAGES: Record<ErrorCode, string> = {
-  network: "Connection dropped. Check your internet and try again.",
-  age_restricted: "This video is age-restricted. Sign-in cookies are required — see Settings > Advanced.",
+  network: "Network connection error. Check your internet connection and try again.",
+  auth_required: "This video needs a login or session cookies (Settings > Use Browser Session).",
+  cookie_locked: "Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session'.",
+  engine_update_required: "Update extraction engine in Settings to support latest video platform changes.",
+  age_restricted: "This video is age-restricted. Sign-in cookies are required in Settings.",
   unavailable: "This video is private, deleted, or unavailable.",
   disk_full: "Not enough disk space to complete this download.",
-  verification_failed: "The downloaded file failed an integrity check and was discarded. Try again.",
+  verification_failed: "The downloaded file stream failed an integrity check. Try again.",
   spawn_failed: "Devizee's download engine failed to start. Try restarting the app.",
-  unknown: "Something went wrong. Try again, or check View Log for details.",
+  unknown: "Download failed. Check the logs or update the engine if the issue persists.",
 };

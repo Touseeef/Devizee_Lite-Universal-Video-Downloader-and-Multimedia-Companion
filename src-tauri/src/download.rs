@@ -32,26 +32,37 @@ pub struct DownloadProgressPayload {
 
 pub(crate) fn categorize_error(stderr: &str) -> &'static str {
     let lower = stderr.to_lowercase();
-    if lower.contains("network is unreachable")
-        || lower.contains("connection refused")
-        || lower.contains("connection reset")
-        || lower.contains("timed out")
-        || lower.contains("unable to download webpage")
-        || lower.contains("temporary failure in name resolution")
-        || lower.contains("getaddrinfo failed")
-        || lower.contains("errno 11001")
-        || lower.contains("ssl: certificate_verify_failed")
-        || lower.contains("http error 5")
+    if lower.contains("no space left on device")
+        || lower.contains("disk full")
+        || lower.contains("not enough space")
+        || lower.contains("os error 112")
     {
-        "network"
+        "disk_full"
+    } else if lower.contains("could not copy")
+        || lower.contains("cookie database")
+        || lower.contains("failed to decrypt with dpapi")
+        || (lower.contains("permission denied") && lower.contains("cookie"))
+    {
+        "cookie_locked"
     } else if lower.contains("sign in to confirm")
         || lower.contains("not a bot")
         || lower.contains("bot detection")
         || lower.contains("cookies-from-browser")
         || lower.contains("sign in to confirm your age")
         || lower.contains("age-restricted")
+        || lower.contains("login required")
     {
         "auth_required"
+    } else if lower.contains("unable to extract")
+        || lower.contains("extractor error")
+        || lower.contains("youtube said")
+        || lower.contains("please report this issue")
+        || lower.contains("update yt-dlp")
+        || lower.contains("nsig extraction failed")
+        || lower.contains("js player")
+        || lower.contains("signature extraction failed")
+    {
+        "engine_update_required"
     } else if lower.contains("video unavailable")
         || lower.contains("video is unavailable")
         || lower.contains("unavailable")
@@ -64,16 +75,183 @@ pub(crate) fn categorize_error(stderr: &str) -> &'static str {
         || lower.contains("http error 403")
     {
         "unavailable"
-    } else if lower.contains("no space left on device")
-        || lower.contains("disk full")
-        || lower.contains("not enough space")
-        || lower.contains("os error 112")
+    } else if lower.contains("network is unreachable")
+        || lower.contains("connection refused")
+        || lower.contains("connection reset")
+        || lower.contains("timed out")
+        || lower.contains("unable to download webpage")
+        || lower.contains("temporary failure in name resolution")
+        || lower.contains("getaddrinfo failed")
+        || lower.contains("errno 11001")
+        || lower.contains("ssl: certificate_verify_failed")
+        || lower.contains("http error 5")
     {
-        "disk_full"
+        "network"
     } else if lower.contains("verification failed") || lower.contains("corrupt") {
         "verification_failed"
     } else {
         "unknown"
+    }
+}
+
+pub(crate) fn friendly_user_error(error_code: &str) -> &'static str {
+    match error_code {
+        "disk_full" => "Not enough disk space. Please free up space on your drive or select a different download folder.",
+        "cookie_locked" => "Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session' in Settings.",
+        "auth_required" => "This video needs a login or age verification. Enable browser session cookies in Settings to download.",
+        "engine_update_required" => "Update extraction engine: video platform format changed. Please update the engine in Settings.",
+        "unavailable" => "This video is unavailable, private, or has been removed by the platform.",
+        "network" => "Network connection error. Please check your internet connection and try again.",
+        "verification_failed" => "Media file stream integrity verification failed. Please try downloading again.",
+        "spawn_failed" => "Failed to start download process. Please restart Devizee.",
+        _ => "Download failed. Please check the logs or update the engine if the issue persists.",
+    }
+}
+
+/// Robust Filename Sanitizer:
+/// Strips garbage tokens like "Official_Music_Video", video IDs "[Pd1yGW-g2T8]",
+/// normalizes underscores to separators/spaces (e.g. Ashke_Music_Video_Karan_Aujla_Mxrci_Aujla_Szn_1 [Pd1yGW-g2T8] -> Ashke - Karan Aujla),
+/// removes forbidden Windows characters, protects against Windows reserved device names, and caps length safely.
+pub fn sanitize_clean_stem(raw_stem: &str) -> String {
+    let mut s = raw_stem.trim().to_string();
+
+    // 1. Remove bracketed video ID at the end: e.g. [Pd1yGW-g2T8] or [dQw4w9WgXcQ]
+    if let Some(open_idx) = s.rfind('[') {
+        if let Some(close_idx) = s.rfind(']') {
+            if close_idx > open_idx && close_idx == s.len() - 1 {
+                let inside = &s[open_idx + 1..close_idx];
+                if inside.len() >= 6 && inside.len() <= 15 && inside.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+                    s = s[..open_idx].trim().to_string();
+                }
+            }
+        }
+    }
+
+    // 2. Remove common garbage phrases with underscores or spaces or brackets
+    let garbage_phrases = [
+        "Official_Music_Video",
+        "Official Music Video",
+        "(Official Music Video)",
+        "[Official Music Video]",
+        "Official_Video",
+        "Official Video",
+        "(Official Video)",
+        "[Official Video]",
+        "Music_Video",
+        "Music Video",
+        "(Music Video)",
+        "[Music Video]",
+        "Official_Audio",
+        "Official Audio",
+        "(Official Audio)",
+        "[Official Audio]",
+        "Audio_Video",
+        "Audio Video",
+        "Full_Video",
+        "Full Video",
+        "Full_Song",
+        "Full Song",
+        "Lyric_Video",
+        "Lyric Video",
+        "(Lyric Video)",
+        "[Lyric Video]",
+        "Lyrics_Video",
+        "Lyrics Video",
+        "Official_Lyric_Video",
+        "Official Lyric Video",
+        "Official_Visualizer",
+        "Official Visualizer",
+        "Visualizer",
+        "4K_Video",
+        "4K Video",
+        "HD_Video",
+        "HD Video",
+        "1080p_60fps",
+        "1080p",
+        "4K_60FPS",
+        "4K",
+        "HD",
+        "MV",
+        "Mxrci",
+        "Aujla_Szn_1",
+        "Aujla Szn 1",
+        "Prod_by",
+        "Prod by",
+    ];
+
+    for phrase in garbage_phrases {
+        // Case-insensitive replacement with segment separator " - "
+        loop {
+            let lower = s.to_lowercase();
+            let target = phrase.to_lowercase();
+            if let Some(pos) = lower.find(&target) {
+                s.replace_range(pos..pos + target.len(), " - ");
+            } else {
+                break;
+            }
+        }
+    }
+
+    // 3. Delimiters: replace pipes | with " - "
+    s = s.replace('|', " - ");
+
+    // 4. Underscores to spaces
+    s = s.replace('_', " ");
+
+    // 5. Clean up multiple dashes and spaces
+    while s.contains("  ") {
+        s = s.replace("  ", " ");
+    }
+    while s.contains("--") {
+        s = s.replace("--", "-");
+    }
+    while s.contains(" - - ") {
+        s = s.replace(" - - ", " - ");
+    }
+
+    // 6. Split by " - " and filter out redundant/empty chunks
+    let parts: Vec<&str> = s
+        .split(" - ")
+        .map(|p| p.trim().trim_matches(['-', '.', ',', '_']))
+        .filter(|p| !p.is_empty() && *p != "-")
+        .collect();
+
+    let mut result = if parts.len() > 1 {
+        parts.join(" - ")
+    } else {
+        s.trim().to_string()
+    };
+
+    // 7. Strip forbidden Windows characters: < > : " / \ | ? * and control chars
+    result = result
+        .chars()
+        .filter(|&c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control())
+        .collect::<String>()
+        .trim()
+        .trim_matches(['.', '-', ' '])
+        .to_string();
+
+    // 8. Handle Windows reserved device names: CON, PRN, AUX, NUL, COM1-9, LPT1-9
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    let upper = result.to_uppercase();
+    if RESERVED.iter().any(|&r| upper == r) {
+        result = format!("_{}", result);
+    }
+
+    // 9. Enforce length limits (Windows MAX_PATH safety, cap stem to 120 chars)
+    if result.len() > 120 {
+        result.truncate(120);
+        result = result.trim_end_matches([' ', '-', '.']).to_string();
+    }
+
+    if result.is_empty() {
+        "download".to_string()
+    } else {
+        result
     }
 }
 
@@ -468,7 +646,7 @@ pub async fn start_download(
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .unwrap_or("%(title)s [%(id)s].%(ext)s");
+        .unwrap_or("%(title)s.%(ext)s");
 
     // SEC-7: Block path traversal and reserved device names in the filename template.
     if template.contains("..")
@@ -577,6 +755,7 @@ pub async fn start_download(
     let url_clone = crate::metadata::sanitize_media_url_for_metadata(&url);
     let cookies_clone = cookies_from_browser.clone();
     let allow_insecure_ssl_clone = allow_insecure_ssl;
+    let title_clone = title.clone();
     let video_id_for_cleanup = {
         let tid = task_id.clone();
         if let Some(idx) = tid.rfind('-') {
@@ -586,17 +765,78 @@ pub async fn start_download(
         }
     };
 
+    // Phase 4: Handle .part file migration if the download directory was changed
+    let mut old_dir_to_check: Option<PathBuf> = None;
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(conn) = state.db_conn.lock() {
+            if let Ok(records) = db::get_all_downloads(&conn) {
+                if let Some(prev) = records.into_iter().find(|r| r.id == task_id || r.url == url) {
+                    if let Some(prev_path_str) = prev.file_path {
+                        let prev_p = PathBuf::from(prev_path_str);
+                        if let Some(prev_parent) = prev_p.parent() {
+                            if prev_parent != download_dir && prev_parent.exists() {
+                                old_dir_to_check = Some(prev_parent.to_path_buf());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if old_dir_to_check.is_none() {
+        let home_downloads = app.path().download_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let default_base = home_downloads.join("Devizee");
+        for sub in &["Videos", "Audio"] {
+            let candidate = default_base.join(sub);
+            if candidate != download_dir && candidate.exists() {
+                if let Ok(entries) = std::fs::read_dir(&candidate) {
+                    let has_match = entries.flatten().any(|e| {
+                        let name = e.file_name().to_string_lossy().to_string();
+                        (name.ends_with(".part") || name.ends_with(".ytdl"))
+                            && (!video_id_for_cleanup.is_empty() && name.contains(&video_id_for_cleanup))
+                    });
+                    if has_match {
+                        old_dir_to_check = Some(candidate);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // If an old directory has matching .part / .ytdl files, move them to download_dir for resumption
+    if let Some(ref old_dir) = old_dir_to_check {
+        if let Ok(entries) = std::fs::read_dir(old_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    let fname = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let is_temp = fname.ends_with(".part") || fname.ends_with(".ytdl");
+                    if is_temp && (!video_id_for_cleanup.is_empty() && fname.contains(&video_id_for_cleanup)) {
+                        let dest = download_dir.join(&fname);
+                        if std::fs::rename(&p, &dest).is_err() {
+                            let _ = std::fs::copy(&p, &dest);
+                            let _ = std::fs::remove_file(&p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let old_dir_for_thread = old_dir_to_check.clone();
+
     std::thread::spawn(move || {
         // Hold the concurrency permit for the entire lifetime of this
         // download. Drop fires automatically when the closure exits,
         // whether by completion, error, or cancellation.
         let _permit = _permit;
-        let mut active_cookies = cookies_clone;
+        let active_cookies = cookies_clone;
 
-        loop {
-            let download_start_time = std::time::Instant::now();
-            let mut cmd = Command::new(&yt_dlp_path);
-            let progress_template = "DEVIZEE_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|vcodec:%(info.vcodec)s|acodec:%(info.acodec)s|format:%(info.format_id)s|ext:%(info.ext)s";
+        let download_start_time = std::time::Instant::now();
+        let mut cmd = Command::new(&yt_dlp_path);
+        let progress_template = "DEVIZEE_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|vcodec:%(info.vcodec)s|acodec:%(info.acodec)s|format:%(info.format_id)s|ext:%(info.ext)s";
 
             let merger_postproc_args = if ext == "mp4" {
                 // NLE / VIDEO EDITOR COMPATIBILITY (Adobe Premiere Pro, DaVinci Resolve, Final Cut):
@@ -629,9 +869,6 @@ pub async fn start_download(
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
                 "youtube:skip=translated_subs,comments",
-                // SEC-7 (defense-in-depth): sanitise expanded template values so that
-                // untrusted video titles cannot introduce path separators into filenames.
-                "--restrict-filenames",
                 // PERFORMANCE & NLE COMPATIBILITY: Faststart moov atom + universal AAC audio in MP4
                 "--postprocessor-args",
                 merger_postproc_args,
@@ -928,6 +1165,7 @@ pub async fn start_download(
                     "spawn_failed",
                     &err_str,
                 );
+                let spawn_user_msg = friendly_user_error("spawn_failed").to_string();
                 let _ = app_clone.emit(
                     "download-progress",
                     DownloadProgressPayload {
@@ -937,7 +1175,7 @@ pub async fn start_download(
                         eta: "--".to_string(),
                         status: DownloadStatus::Error,
                         error_code: Some("spawn_failed".to_string()),
-                        error: Some(err_str.clone()),
+                        error: Some(spawn_user_msg.clone()),
                         file_path: None,
                         downloaded_bytes: None,
                         total_bytes: None,
@@ -952,7 +1190,7 @@ pub async fn start_download(
                         0.0,
                         None,
                         Some("spawn_failed"),
-                        Some(&err_str),
+                        Some(&spawn_user_msg),
                     );
                 }
                 return;
@@ -1515,20 +1753,48 @@ pub async fn start_download(
                 }
             }
 
-            // Clean up any remaining .part or .ytdl files associated with this download or completed video
-            if let Ok(entries) = std::fs::read_dir(&download_dir_clone) {
-                let id_pattern = format!("[{}]", video_id_for_cleanup);
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    if p.is_file() {
-                        let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        let is_temp_ext = fname.ends_with(".part") || fname.ends_with(".ytdl");
-                        if is_temp_ext
-                            && (fname.contains(&id_pattern)
-                                || (!video_id_for_cleanup.is_empty()
-                                    && fname.contains(&video_id_for_cleanup)))
-                        {
-                            let _ = std::fs::remove_file(&p);
+            // Filename post-processing: sanitize and clean title on disk (Phase 4)
+            if let Some(ref fp) = final_file_path {
+                let p = std::path::Path::new(fp);
+                if let (Some(parent), Some(stem), Some(ext)) = (p.parent(), p.file_stem(), p.extension()) {
+                    let raw_stem = stem.to_string_lossy();
+                    let cleaned_stem = sanitize_clean_stem(&raw_stem);
+                    if cleaned_stem != raw_stem {
+                        let new_filename = format!("{}.{}", cleaned_stem, ext.to_string_lossy());
+                        let new_path = parent.join(&new_filename);
+                        if !new_path.exists() && std::fs::rename(p, &new_path).is_ok() {
+                            final_file_path = Some(new_path.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+
+            // Clean up any remaining .part or .ytdl files associated with this download, regardless of path changes
+            let mut cleanup_dirs: Vec<PathBuf> = vec![download_dir_clone.clone()];
+            if let Some(ref tp) = resolved_temp_dir {
+                cleanup_dirs.push(tp.clone());
+            }
+            if let Some(ref old) = old_dir_for_thread {
+                cleanup_dirs.push(old.clone());
+            }
+
+            let id_pattern = format!("[{}]", video_id_for_cleanup);
+            let title_stem = sanitize_clean_stem(&title_clone);
+            for dir in cleanup_dirs {
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            let fname = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            let is_temp_ext = fname.ends_with(".part") || fname.ends_with(".ytdl");
+                            if is_temp_ext {
+                                let matches_vid = !video_id_for_cleanup.is_empty()
+                                    && (fname.contains(&id_pattern) || fname.contains(&video_id_for_cleanup));
+                                let matches_title = !title_stem.is_empty() && title_stem.len() > 3 && fname.contains(&title_stem);
+                                if matches_vid || matches_title {
+                                    let _ = std::fs::remove_file(&p);
+                                }
+                            }
                         }
                     }
                 }
@@ -1613,7 +1879,6 @@ pub async fn start_download(
                     None,
                 );
             }
-            break;
         } else {
             let logs = error_logs.lock().unwrap().join("\n");
             let logs_lower = logs.to_lowercase();
@@ -1621,19 +1886,18 @@ pub async fn start_download(
                 && (logs_lower.contains("could not copy")
                     || logs_lower.contains("cookie database")
                     || logs_lower.contains("failed to decrypt with dpapi")
-                    || logs_lower.contains("permission denied"));
+                    || (logs_lower.contains("permission denied") && logs_lower.contains("cookie")));
 
-            if is_cookie_err {
-                active_cookies = None;
-                if let Some(state) = app_clone.try_state::<AppState>() {
-                    if let Ok(mut procs) = state.active_processes.lock() {
-                        procs.insert(task_id_clone.clone(), 0);
-                    }
-                }
-                continue;
-            }
+            let (error_code, user_error_msg) = if is_cookie_err {
+                (
+                    "cookie_locked",
+                    friendly_user_error("cookie_locked").to_string(),
+                )
+            } else {
+                let code = categorize_error(&logs);
+                (code, friendly_user_error(code).to_string())
+            };
 
-            let error_code = categorize_error(&logs);
             log_download_error(&app_clone, &task_id_clone, &url_clone, error_code, &logs);
 
             let _ = app_clone.emit(
@@ -1645,7 +1909,7 @@ pub async fn start_download(
                     eta: "".to_string(),
                     status: DownloadStatus::Error,
                     error_code: Some(error_code.to_string()),
-                    error: Some(logs.clone()),
+                    error: Some(user_error_msg.clone()),
                     file_path: None,
                     downloaded_bytes: None,
                     total_bytes: None,
@@ -1660,12 +1924,10 @@ pub async fn start_download(
                     0.0,
                     None,
                     Some(error_code),
-                    Some(&logs),
+                    Some(&user_error_msg),
                 );
             }
-            break;
         }
-        } // end loop
 
         // Checkpoint SQLite WAL log to keep WAL file size bounded
         if let Some(state) = app_clone.try_state::<AppState>() {

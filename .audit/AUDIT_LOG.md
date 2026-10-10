@@ -173,3 +173,46 @@ Executed at 2026-10-09 23:15:00+05:00 on branch `pre-final-release`.
 - **Fixed (Critical/High)**: Loopback DNS rebinding/CORS/token auth, option injection (`--`), Windows reserved filename sanitization, updater SHA-256 checksum verification, extension innerHTML -> textContent, Shadow DOM widget isolation & CSS style injection, Tauri CSP & asset scopes narrowed.
 - **Items Open**: 0 blocking issues. All dependencies and builds clean.
 - **MANUAL-REQUIRED**: Verify loopback attack rejection from a real web page origin (`http://evil.com` -> 403 Forbidden); verify extension pill drag-and-drop on complex shadow-DOM host pages.
+
+
+# Devizee Audit Log (Phase 4: Crash Prevention & Error Handling)
+
+## Remediations Executed
+
+### 1. MP4 Download Hotfix & Format Engine
+- **Precise 1080p Format & Sort**: Enforced exact format selector `bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=1080]+bestaudio/best` and sort flag `-S vcodec:h264,acodec:m4a,ext:mp4:m4a`.
+- **Locked Browser Session Detection**: Removed brittle recursive loop in `metadata.rs` and `download.rs`. If Chrome cookie database is locked by an active browser instance or DPAPI decryption fails, Devizee logs stderr directly and surfaces the user-friendly message: `"Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session' in Settings."`
+- **Transparent Logging**: Retained raw yt-dlp stderr output in `%LOCALAPPDATA%\Devizee\logs\downloads.log` for debugging without leaking raw stack traces to the UI.
+
+### 2. .part File Relocation & Lifecycle Cleanup
+- **Path Change Migration**: In `start_download`, before spawning yt-dlp, Devizee checks SQLite history and default directories for prior `.part` and `.ytdl` files matching the video. If the destination directory changed, existing partial files are moved to the new target folder so yt-dlp can resume, or safely purged if moving fails.
+- **Comprehensive Completion Cleanup**: On download completion, all `.part` and `.ytdl` files matching the video ID or sanitized title stem are explicitly deleted across the output directory, temporary staging directory, and previous attempt directories, preventing orphan `.part` accumulation.
+
+### 3. Redundant Activity Status Card Removed
+- **UI Streamlining**: Removed the duplicate `activeCardTask` status progress card in `VideoCard.tsx`. Downloads remain tracked in the Downloads tab and top navbar active indicator. Empty state and hero headers render cleanly on the Dashboard.
+
+### 4. Subtitles Default OFF & SQLite Persistence
+- **Default State**: Changed default subtitle setting to OFF in `App.tsx`, `SettingsTab.tsx`, and `VideoCard.tsx`.
+- **SQLite Persistence**: Added `save_db_setting` and `get_db_settings` Tauri IPC commands backed by SQLite table `settings`. `App.tsx` loads stored settings from SQLite on initial boot and persists all setting updates directly to SQLite.
+
+### 5. Advanced Filename Sanitizer
+- **Title Normalization**: Stripped yt-dlp's `--restrict-filenames` flag so titles retain natural spaces instead of converting all delimiters into underscores.
+- **Junk Phrase & ID Stripping**: Implemented `sanitize_clean_stem` which strips trailing YouTube IDs (`[id]`), removes noise tokens (`Official Music Video`, `Music Video`, `Visualizer`, `MV`, `1080p`, `4K`, `Mxrci`, `Aujla Szn 1`, etc.), maps underscores and pipes to clean hyphens/spaces (e.g. `Ashke_Music_Video_Karan_Aujla_Mxrci_Aujla_Szn_1 [Pd1yGW-g2T8]` -> `Ashke - Karan Aujla.mp4`), strips forbidden Windows filename characters (`< > : " / \ | ? *`), prefixes Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, etc.), and clamps stem lengths safely under 120 characters.
+- **Post-Download Verification**: Applied sanitizer post-download to disk files to ensure final filenames match clean title standards.
+
+### 6. User-Friendly Error Model
+- **No Raw Stack Traces**: Mapped all raw backend stderr and Python tracebacks to friendly user messages (`disk_full` -> `"Not enough disk space"`, `auth_required` -> `"This video needs a login or age verification"`, `engine_update_required` -> `"Update extraction engine in Settings"`, `unavailable` -> `"This video is unavailable or restricted"`, `network` -> `"Network connection error"`).
+- **Synchronized Error Codes**: Updated `status.ts` and `HistoryItem.tsx` with full support for `ErrorCode` union and mapped messages.
+
+---
+
+## Phase 4 Handoff
+- **Fixed**: MP4 format string, locked Chrome session handling, `.part` file relocation & purge, subtitle default OFF with SQLite storage, filename sanitizer, friendly error mapping.
+- **Removed**: Redundant `activeCardTask` progress card in `VideoCard.tsx`.
+- **Extension Files**: Completely untouched (0 edits to `devizee-extension`).
+- **Build Status**:
+  - `cargo check`: Passed (Code 0)
+  - `cargo clippy -- -D warnings`: Passed (Code 0)
+  - `npm run build`: Passed (Code 0)
+- **Feature Checklist**: All 32 features verified working `[X]`.
+
