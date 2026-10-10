@@ -493,6 +493,28 @@ pub(crate) fn cleanup_orphan_part_files(root: &std::path::Path) -> usize {
                 Err(_) => continue,
             };
             if meta.is_dir() {
+                let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if dir_name == ".devizee_tmp" {
+                    if let Ok(subentries) = std::fs::read_dir(&path) {
+                        for sub in subentries.flatten() {
+                            let sub_path = sub.path();
+                            if let Ok(sub_meta) = sub.metadata() {
+                                if let Ok(mtime) = sub_meta.modified() {
+                                    if mtime < cutoff {
+                                        if sub_meta.is_dir() {
+                                            if std::fs::remove_dir_all(&sub_path).is_ok() {
+                                                *removed += 1;
+                                            }
+                                        } else if std::fs::remove_file(&sub_path).is_ok() {
+                                            *removed += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
                 walk(&path, cutoff, removed);
                 continue;
             }
@@ -686,18 +708,7 @@ pub async fn start_download(
         }
     }
 
-    let staging_temp_dir = download_dir.join(".devizee_tmp");
-    let _ = std::fs::create_dir_all(&staging_temp_dir);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("attrib")
-            .args(["+h", staging_temp_dir.to_string_lossy().as_ref()])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .output();
-    }
-
-    let resolved_temp_dir = match temp_dir {
+    let staging_base_dir = match temp_dir {
         Some(ref tdir) if !tdir.trim().is_empty() => {
             let tp = PathBuf::from(tdir.trim());
             let final_tp = if tp.is_absolute() {
@@ -712,10 +723,31 @@ pub async fn start_download(
             {
                 return Err("Temporary directory escapes allowed download scope.".to_string());
             }
-            Some(final_tp)
+            final_tp
         }
-        _ => Some(staging_temp_dir),
+        _ => {
+            let base = download_dir.join(".devizee_tmp");
+            let _ = std::fs::create_dir_all(&base);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("attrib")
+                    .args(["+h", base.to_string_lossy().as_ref()])
+                    .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                    .output();
+            }
+            base
+        }
     };
+
+    // Per-job isolated temp subfolder to guarantee concurrent downloads never collide or delete each other's files
+    let safe_task_dir: String = task_id
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let job_temp_dir = staging_base_dir.join(if safe_task_dir.is_empty() { "task" } else { &safe_task_dir });
+    let _ = std::fs::create_dir_all(&job_temp_dir);
+    let resolved_temp_dir = Some(job_temp_dir.clone());
 
     let template = filename_template
         .as_deref()
@@ -888,6 +920,7 @@ pub async fn start_download(
     }
 
     let old_dir_for_thread = old_dir_to_check.clone();
+    let job_temp_dir_for_thread = job_temp_dir.clone();
 
     std::thread::spawn(move || {
         // Hold the concurrency permit for the entire lifetime of this
@@ -897,7 +930,7 @@ pub async fn start_download(
         let active_cookies = cookies_clone;
 
         let mut attempt = 0;
-        while attempt < 2 {
+        while attempt < 3 {
             attempt += 1;
             let download_start_time = std::time::Instant::now();
             let mut cmd = Command::new(&yt_dlp_path);
@@ -941,7 +974,7 @@ pub async fn start_download(
                 "--compat-options",
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
-                if attempt == 2 {
+                if attempt > 1 {
                     "youtube:player_client=web_safari,tv_embedded;skip=translated_subs,comments"
                 } else {
                     "youtube:player_client=web,default;skip=translated_subs,comments"
@@ -994,26 +1027,29 @@ pub async fn start_download(
 
         if is_audio_only {
             let audio_selector = if ext == "m4a" || ext == "aac" {
-                "ba[ext=m4a]/ba[acodec^=mp4a]/ba/b"
+                "bestaudio[ext=m4a]/bestaudio/best"
             } else if ext == "opus" || ext == "webm" {
-                "ba[ext=webm]/ba[acodec^=opus]/ba/b"
+                "bestaudio[ext=webm]/bestaudio[acodec^=opus]/bestaudio/best"
             } else {
-                "ba/b"
+                "bestaudio/best"
             };
 
             let effective_fmt = if format_id.contains("bestaudio")
                 || format_id.is_empty()
                 || format_id.contains('(')
                 || format_id.contains(' ')
+                || format_id == "best"
             {
-                audio_selector
+                audio_selector.to_string()
+            } else if !format_id.contains('/') && !format_id.contains('+') {
+                format!("{}/bestaudio/best", format_id)
             } else {
-                &format_id
+                format_id.clone()
             };
 
             cmd.args([
                 "-f",
-                effective_fmt,
+                &effective_fmt,
                 "-x",
                 "--audio-format",
                 &ext,
@@ -1086,9 +1122,11 @@ pub async fn start_download(
                 download_dir.clone()
             };
             let _ = std::fs::create_dir_all(&subs_dir);
+            let subs_dir_str = subs_dir.to_string_lossy().replace('\\', "/");
+            let clean_subs_dir = subs_dir_str.replace('%', "%%");
             cmd.args([
                 "-o",
-                &format!("subtitle:{}/%(title)s.%(ext)s", subs_dir.to_string_lossy()),
+                &format!("subtitle:{}/%(title)s.%(ext)s", clean_subs_dir),
             ]);
 
             let langs = subtitle_languages
@@ -2025,9 +2063,8 @@ pub async fn start_download(
                     None,
                 );
             }
-            let tmp_folder = download_dir_clone.join(".devizee_tmp");
-            if tmp_folder.exists() {
-                let _ = std::fs::remove_dir_all(&tmp_folder);
+            if job_temp_dir_for_thread.exists() {
+                let _ = std::fs::remove_dir_all(&job_temp_dir_for_thread);
             }
             break;
         } else {
@@ -2046,6 +2083,53 @@ pub async fn start_download(
                         task_id: task_id_clone.clone(),
                         percent: 0.0,
                         speed: "Retrying (age-restricted bypass)...".to_string(),
+                        eta: "--".to_string(),
+                        status: DownloadStatus::Starting,
+                        error_code: None,
+                        error: None,
+                        file_path: None,
+                        downloaded_bytes: None,
+                        total_bytes: None,
+                    },
+                );
+                continue;
+            }
+
+            let is_non_retryable = logs_lower.contains("disk full")
+                || logs_lower.contains("no space left on device")
+                || logs_lower.contains("http error 403")
+                || logs_lower.contains("http error 404")
+                || logs_lower.contains("private video")
+                || logs_lower.contains("drm protected")
+                || logs_lower.contains("copyright claim")
+                || logs_lower.contains("sign in to confirm")
+                || logs_lower.contains("login required");
+
+            let is_transient_network = logs_lower.contains("timed out")
+                || logs_lower.contains("timeout")
+                || logs_lower.contains("socket timeout")
+                || logs_lower.contains("connection reset")
+                || logs_lower.contains("connection refused")
+                || logs_lower.contains("network is unreachable")
+                || logs_lower.contains("temporary failure in name resolution")
+                || logs_lower.contains("errno 11001")
+                || logs_lower.contains("http error 502")
+                || logs_lower.contains("http error 503")
+                || logs_lower.contains("http error 504");
+
+            if attempt < 3 && is_transient_network && !is_non_retryable {
+                let backoff_ms = 1500u64 * (1u64 << (attempt - 1));
+                eprintln!(
+                    "[Devizee] Transient network error for task {}, retrying in {}ms (attempt {}/3)...",
+                    task_id_clone, backoff_ms, attempt + 1
+                );
+                std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
+                let _ = app_clone.emit(
+                    "download-progress",
+                    DownloadProgressPayload {
+                        task_id: task_id_clone.clone(),
+                        percent: 0.0,
+                        speed: format!("Retrying (network attempt {}/3)...", attempt + 1),
                         eta: "--".to_string(),
                         status: DownloadStatus::Starting,
                         error_code: None,
@@ -2125,6 +2209,19 @@ pub async fn start_download(
             break;
         }
     }
+
+        let is_interrupted = if let Some(state) = app_clone.try_state::<AppState>() {
+            state.db_conn.lock().ok().and_then(|conn| {
+                db::get_all_downloads(&conn).ok().and_then(|recs| {
+                    recs.into_iter().find(|r| r.id == task_id_clone).map(|r| r.status == DownloadStatus::Interrupted)
+                })
+            }).unwrap_or(false)
+        } else {
+            false
+        };
+        if !is_interrupted && job_temp_dir_for_thread.exists() {
+            let _ = std::fs::remove_dir_all(&job_temp_dir_for_thread);
+        }
 
         // Checkpoint SQLite WAL log to keep WAL file size bounded
         if let Some(state) = app_clone.try_state::<AppState>() {
@@ -2243,6 +2340,24 @@ pub async fn cancel_download(
     {
         let conn = state.db_conn.lock().map_err(|_| "Database lock poisoned")?;
         let _ = db::update_status_only(&conn, &task_id, &DownloadStatus::Cancelled);
+        if let Ok(recs) = db::get_all_downloads(&conn) {
+            if let Some(rec) = recs.into_iter().find(|r| r.id == task_id) {
+                if let Some(fp_str) = rec.file_path {
+                    let fp = std::path::PathBuf::from(fp_str);
+                    let target_dir = if fp.is_dir() { fp } else { fp.parent().map(|p| p.to_path_buf()).unwrap_or_default() };
+                    let safe_task_dir: String = task_id
+                        .chars()
+                        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
+                        .collect();
+                    if !safe_task_dir.is_empty() {
+                        let job_tmp = target_dir.join(".devizee_tmp").join(&safe_task_dir);
+                        if job_tmp.exists() {
+                            let _ = std::fs::remove_dir_all(&job_tmp);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let _ = app.emit(

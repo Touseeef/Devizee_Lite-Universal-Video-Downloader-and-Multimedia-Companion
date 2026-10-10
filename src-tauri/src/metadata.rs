@@ -45,6 +45,8 @@ pub struct VideoInfo {
     pub subtitle_languages: Option<Vec<String>>,
     #[serde(default)]
     pub chapters: Option<Vec<Chapter>>,
+    #[serde(default)]
+    pub preview_restricted: Option<bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -205,49 +207,54 @@ pub async fn fetch_video_info(
             || initial_err_lower.contains("sign in to confirm your age");
 
         let has_cookies = !auth_cookie_args.is_empty() || cookies_from_browser.is_some();
-        if is_age_issue && has_cookies {
-            let mut retry_cmd = Command::new(&yt_dlp_path);
-            retry_cmd.args([
-                "--dump-single-json",
-                "--no-playlist",
-                "--skip-download",
-                "--no-warnings",
-                "--force-ipv4",
-                "--geo-bypass",
-                "--socket-timeout",
-                "30",
-                "--retries",
-                "3",
-                "--compat-options",
-                "no-youtube-unavailable-videos",
-                "--extractor-args",
-                "youtube:player_client=web_safari,tv_embedded",
-                "--js-runtimes",
-                "node",
-            ]);
+        if is_age_issue {
+            // Automated client fallback chain: web_safari,tv_embedded -> tv_embedded
+            let clients_to_try = ["web_safari,tv_embedded", "tv_embedded"];
+            for client_arg in clients_to_try {
+                let mut retry_cmd = Command::new(&yt_dlp_path);
+                retry_cmd.args([
+                    "--dump-single-json",
+                    "--no-playlist",
+                    "--skip-download",
+                    "--no-warnings",
+                    "--force-ipv4",
+                    "--geo-bypass",
+                    "--socket-timeout",
+                    "30",
+                    "--retries",
+                    "3",
+                    "--compat-options",
+                    "no-youtube-unavailable-videos",
+                    "--extractor-args",
+                    &format!("youtube:player_client={}", client_arg),
+                    "--js-runtimes",
+                    "node",
+                ]);
 
-            if allow_insecure_ssl == Some(true) {
-                retry_cmd.arg("--no-check-certificates");
-            }
-
-            if !auth_cookie_args.is_empty() {
-                for arg in &auth_cookie_args {
-                    retry_cmd.arg(arg);
+                if allow_insecure_ssl == Some(true) {
+                    retry_cmd.arg("--no-check-certificates");
                 }
-            } else {
-                for arg in cookies_args(cookies_from_browser.clone()) {
-                    retry_cmd.arg(arg);
+
+                if !auth_cookie_args.is_empty() {
+                    for arg in &auth_cookie_args {
+                        retry_cmd.arg(arg);
+                    }
+                } else if has_cookies {
+                    for arg in cookies_args(cookies_from_browser.clone()) {
+                        retry_cmd.arg(arg);
+                    }
                 }
-            }
-            retry_cmd.arg("--");
-            retry_cmd.arg(&target_url);
+                retry_cmd.arg("--");
+                retry_cmd.arg(&target_url);
 
-            #[cfg(target_os = "windows")]
-            retry_cmd.creation_flags(0x08000000);
+                #[cfg(target_os = "windows")]
+                retry_cmd.creation_flags(0x08000000);
 
-            if let Ok(retry_output) = run_command_with_timeout(retry_cmd, 30, "yt-dlp metadata retry") {
-                if retry_output.status.success() {
-                    output = retry_output;
+                if let Ok(retry_output) = run_command_with_timeout(retry_cmd, 30, "yt-dlp metadata retry") {
+                    if retry_output.status.success() {
+                        output = retry_output;
+                        break;
+                    }
                 }
             }
         }
@@ -550,6 +557,7 @@ pub async fn fetch_video_info(
         has_subtitles: Some(has_subtitles),
         subtitle_languages: Some(sub_langs),
         chapters,
+        preview_restricted: Some(false),
     })
 }
 
@@ -561,6 +569,9 @@ pub async fn get_video_stream_url(
 ) -> Result<String, String> {
     if !crate::bridge::is_safe_web_url(&url) {
         return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
+    }
+    if is_known_drm_service(&url) {
+        return Err("DRM_PROTECTED: This platform uses hardware-level DRM encryption (Widevine/PlayReady) and cannot be streamed or downloaded.".to_string());
     }
     let yt_dlp_path = get_yt_dlp_path(&app)?;
     let mut cmd = Command::new(&yt_dlp_path);
@@ -607,8 +618,25 @@ pub async fn get_video_stream_url(
         if !stream_url.is_empty() {
             return Ok(stream_url);
         }
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let err_lower = stderr.to_lowercase();
+        if err_lower.contains("drm protected") {
+            return Err("DRM_PROTECTED: This media is protected by Digital Rights Management (DRM) and cannot be streamed or downloaded.".to_string());
+        }
+        if err_lower.contains("sign in to confirm")
+            || err_lower.contains("login required")
+            || err_lower.contains("requires login")
+            || err_lower.contains("private video")
+            || err_lower.contains("age-restricted")
+            || err_lower.contains("age restricted")
+            || err_lower.contains("embed")
+            || err_lower.contains("403 forbidden")
+        {
+            return Err("PREVIEW_RESTRICTED: Inline stream is restricted by platform policy, but full offline download is supported.".to_string());
+        }
     }
-    Err("Could not retrieve video stream URL".to_string())
+    Err("PREVIEW_RESTRICTED: Inline stream is restricted by platform policy, but full offline download is supported.".to_string())
 }
 
 #[tauri::command]
