@@ -1953,32 +1953,31 @@ export default function App() {
           ? clean
           : `https://www.youtube.com/playlist?list=${listId}`;
 
+        const videoClean = videoId ? `https://www.youtube.com/watch?v=${videoId}` : null;
+        const [heroRes, plRes] = await Promise.allSettled([
+          videoClean
+            ? invoke<VideoInfo>("fetch_video_info", {
+                url: videoClean,
+                cookies_from_browser: effectiveBrowser,
+                allow_insecure_ssl: settings.allowInsecureSSL || false,
+              })
+            : Promise.resolve(null),
+          invoke<PlaylistInfo>("fetch_playlist_info", { url: plUrl }),
+        ]);
+
+        if (thisSeq !== analysisSeqRef.current) return;
+
         let resolvedHeroInfo: VideoInfo | null = null;
-        if (videoId) {
-          const videoClean = `https://www.youtube.com/watch?v=${videoId}`;
-          try {
-            const info = await invoke<VideoInfo>("fetch_video_info", {
-              url: videoClean,
-              cookies_from_browser: effectiveBrowser,
-              allow_insecure_ssl: settings.allowInsecureSSL || false,
-            });
-            if (thisSeq !== analysisSeqRef.current) return;
-            resolvedHeroInfo = info;
-            setVideoInfo(info);
-            if (info.duration_string && info.duration_string !== "--:--") {
-              setTrimEnd(info.duration_string);
-            }
-          } catch (heroErr) {
-            console.warn("Hero video fetch error in playlist:", heroErr);
+        if (heroRes.status === "fulfilled" && heroRes.value) {
+          resolvedHeroInfo = heroRes.value;
+          setVideoInfo(resolvedHeroInfo);
+          if (resolvedHeroInfo.duration_string && resolvedHeroInfo.duration_string !== "--:--") {
+            setTrimEnd(resolvedHeroInfo.duration_string);
           }
         }
 
-        try {
-          const plInfo = await invoke<PlaylistInfo>("fetch_playlist_info", { url: plUrl });
-          if (thisSeq !== analysisSeqRef.current) return;
-
-          // Issue 2: If active hero song is not in playlistInfo.entries (common in Mixes & RD playlists),
-          // inject a synthetic entry at position 0 with the video info.
+        if (plRes.status === "fulfilled") {
+          const plInfo = plRes.value;
           const activeHeroId = resolvedHeroInfo?.id || videoId;
           if (activeHeroId && !plInfo.entries.some((e) => e.id === activeHeroId)) {
             const syntheticEntry: PlaylistEntry = {
@@ -2000,13 +1999,10 @@ export default function App() {
             if (plInfo.entries.length > 0) return new Set([plInfo.entries[0].id]);
             return prev;
           });
-        } catch (plErr) {
-          console.error("Playlist error:", plErr);
-        } finally {
-          if (thisSeq === analysisSeqRef.current) {
-            setIsLoadingPlaylist(false);
-          }
+        } else {
+          console.error("Playlist fetch error:", plRes.reason);
         }
+        setIsLoadingPlaylist(false);
       } else if (videoId) {
         const info = await invoke<VideoInfo>("fetch_video_info", {
           url: clean,

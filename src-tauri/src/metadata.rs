@@ -166,15 +166,13 @@ pub async fn fetch_video_info(
         "--force-ipv4",
         "--geo-bypass",
         "--socket-timeout",
-        "30",
+        "10",
         "--retries",
-        "3",
+        "1",
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
         "youtube:player_client=web,default;skip=translated_subs,comments",
-        "--js-runtimes",
-        "node",
     ]);
 
     if allow_insecure_ssl == Some(true) {
@@ -197,11 +195,11 @@ pub async fn fetch_video_info(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-    // 35s metadata timeout: allows yt-dlp enough headroom for JS signature extraction, cold starts and network latency
-    let mut output = run_command_with_timeout(cmd, 35, "yt-dlp metadata fetch")
+    // Strict 15s metadata timeout: fast response and prevents UI hanging
+    let mut output = run_command_with_timeout(cmd, 15, "yt-dlp metadata fetch")
         .map_err(|e| {
             if e.to_lowercase().contains("timed out") {
-                "TIMEOUT_UNKNOWN: Platform response timed out after 35s. Format options could not be verified.".to_string()
+                "TIMEOUT_UNKNOWN: Platform response timed out after 15s. Format options could not be verified.".to_string()
             } else {
                 e
             }
@@ -227,15 +225,13 @@ pub async fn fetch_video_info(
                 "--force-ipv4",
                 "--geo-bypass",
                 "--socket-timeout",
-                "20",
+                "10",
                 "--retries",
-                "2",
+                "1",
                 "--compat-options",
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
                 "youtube:player_client=web,default;skip=translated_subs,comments",
-                "--js-runtimes",
-                "node",
             ]);
             if allow_insecure_ssl == Some(true) {
                 retry_cmd.arg("--no-check-certificates");
@@ -246,7 +242,7 @@ pub async fn fetch_video_info(
             #[cfg(target_os = "windows")]
             retry_cmd.creation_flags(0x08000000);
 
-            if let Ok(retry_res) = run_command_with_timeout(retry_cmd, 25, "yt-dlp metadata retry without cookies") {
+            if let Ok(retry_res) = run_command_with_timeout(retry_cmd, 12, "yt-dlp metadata retry without cookies") {
                 if retry_res.status.success() {
                     output = retry_res;
                 }
@@ -805,9 +801,9 @@ pub async fn fetch_playlist_info(
         "--force-ipv4",
         "--geo-bypass",
         "--socket-timeout",
-        "30",
+        "10",
         "--retries",
-        "3",
+        "1",
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
@@ -829,8 +825,8 @@ pub async fn fetch_playlist_info(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000);
 
-    // F-20: 60s timeout — playlists can have 100+ entries to enumerate
-    let output = run_command_with_timeout(cmd, 60, "yt-dlp playlist fetch")?;
+    // Fast 20s timeout for playlist flat listing
+    let output = run_command_with_timeout(cmd, 20, "yt-dlp playlist fetch")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
