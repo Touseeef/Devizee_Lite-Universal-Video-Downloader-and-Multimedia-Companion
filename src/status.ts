@@ -10,6 +10,7 @@ export type TaskStatus =
   | "fetching_metadata"
   | "downloading"
   | "muxing"
+  | "trimming"
   | "verifying"
   | "completed"
   | "error"
@@ -83,6 +84,12 @@ export const STATUS_DISPLAY: Record<TaskStatus, StatusDisplay> = {
   },
   muxing: {
     label: "Finalizing…",
+    colorToken: "accent",
+    progressMode: "indeterminate",
+    isTerminal: false,
+  },
+  trimming: {
+    label: "Trimming…",
     colorToken: "accent",
     progressMode: "indeterminate",
     isTerminal: false,

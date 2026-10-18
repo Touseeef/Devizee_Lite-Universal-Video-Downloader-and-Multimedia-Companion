@@ -8,12 +8,18 @@ export const isVideoFormat = (fmt: string): boolean => {
   return (
     f.includes("video") ||
     f.includes("height<=") ||
+    f.includes("4320p") ||
+    f.includes("2160p") ||
+    f.includes("1440p") ||
     f.includes("1080p") ||
     f.includes("720p") ||
     f.includes("480p") ||
     f.includes("360p") ||
-    f.includes("4k") ||
+    f.includes("240p") ||
+    f.includes("144p") ||
     f.includes("8k") ||
+    f.includes("4k") ||
+    f.includes("2k") ||
     f.includes("mp4") ||
     f.includes("mkv") ||
     f.includes("webm") ||
@@ -42,29 +48,37 @@ export const formatDisplayBadge = (fmt: string): string => {
   if (!fmt) return "Media";
   const f = fmt.trim();
 
-  if (!f.includes("[") && !f.includes("+") && !f.includes("/")) {
-    return f;
-  }
-
   const clipMatch = f.match(/(\[Clip [^\]]+\])/i);
   const clipSuffix = clipMatch ? ` ${clipMatch[1]}` : "";
+  let cleanFmt = f.replace(/\[Clip [^\]]+\]/i, "").trim();
 
-  if (isAudioFormat(f)) {
+  // Strip verbose notes from badges (e.g. "4K (2160p Ultra HD) — Note: ...")
+  if (cleanFmt.includes(" — Note:")) {
+    cleanFmt = cleanFmt.split(" — Note:")[0].trim();
+  }
+
+  // If already a clean badge (e.g. "4K (VP9)", "1080p (H.264)", "Audio (AAC)"),
+  // return it directly with clipSuffix preserved.
+  if (!cleanFmt.includes("+") && !cleanFmt.includes("/") && !cleanFmt.startsWith("best")) {
+    return `${cleanFmt}${clipSuffix}`;
+  }
+
+  if (isAudioFormat(cleanFmt)) {
     const extMatch =
-      f.match(/\(([A-Z0-9]+)\)/i) ||
-      f.match(/(mp3|m4a|flac|wav|opus|aac|ogg)/i);
+      cleanFmt.match(/\(([A-Z0-9]+)\)/i) ||
+      cleanFmt.match(/(mp3|m4a|flac|wav|opus|aac|ogg)/i);
     const ext = extMatch ? extMatch[1].toUpperCase() : "AUDIO";
     return `Audio (${ext})${clipSuffix}`;
   }
 
-  if (f.includes("2160") || f.includes("4k")) return `4K (2160p)${clipSuffix}`;
-  if (f.includes("1440") || f.includes("2k")) return `2K (1440p)${clipSuffix}`;
-  if (f.includes("1080")) return `1080p Video${clipSuffix}`;
-  if (f.includes("720")) return `720p Video${clipSuffix}`;
-  if (f.includes("480")) return `480p Video${clipSuffix}`;
-  if (f.includes("360")) return `360p Video${clipSuffix}`;
+  if (cleanFmt.includes("2160") || cleanFmt.includes("4k")) return `4K (2160p)${clipSuffix}`;
+  if (cleanFmt.includes("1440") || cleanFmt.includes("2k")) return `2K (1440p)${clipSuffix}`;
+  if (cleanFmt.includes("1080")) return `1080p Video${clipSuffix}`;
+  if (cleanFmt.includes("720")) return `720p Video${clipSuffix}`;
+  if (cleanFmt.includes("480")) return `480p Video${clipSuffix}`;
+  if (cleanFmt.includes("360")) return `360p Video${clipSuffix}`;
 
-  const extMatch = f.match(/(mp4|mkv|webm|avi|mov)/i);
+  const extMatch = cleanFmt.match(/(mp4|mkv|webm|avi|mov)/i);
   if (extMatch) return `${extMatch[1].toUpperCase()} Video${clipSuffix}`;
 
   return `Video${clipSuffix}`;

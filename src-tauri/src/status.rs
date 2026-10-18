@@ -8,6 +8,7 @@ pub enum DownloadStatus {
     FetchingMetadata,
     Downloading,
     Muxing,
+    Trimming,
     Verifying,
     Completed,
     Error,

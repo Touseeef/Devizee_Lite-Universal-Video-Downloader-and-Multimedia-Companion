@@ -18,7 +18,7 @@ export function useDownloadQueue({
   const [selectedHistoryItems, setSelectedHistoryItems] = useState<Set<string>>(new Set());
 
   const activeCount = useMemo(
-    () => history.filter((h) => h.status === "downloading" || h.status === "muxing" || h.status === "starting").length,
+    () => history.filter((h) => h.status === "downloading" || h.status === "muxing" || h.status === "trimming" || h.status === "starting").length,
     [history]
   );
 
@@ -38,7 +38,7 @@ export function useDownloadQueue({
   );
 
   const firstActiveDownload = useMemo(
-    () => history.find((h) => h.status === "downloading" || h.status === "starting" || h.status === "muxing") || null,
+    () => history.find((h) => h.status === "downloading" || h.status === "starting" || h.status === "muxing" || h.status === "trimming") || null,
     [history]
   );
 
@@ -67,7 +67,8 @@ export function useDownloadQueue({
         h.status === "downloading" ||
         h.status === "starting" ||
         h.status === "fetching_metadata" ||
-        h.status === "muxing"
+        h.status === "muxing" ||
+        h.status === "trimming"
       ) {
         userPausedTaskIds.current.add(h.id);
         try {
@@ -110,7 +111,8 @@ export function useDownloadQueue({
         (rec.status === "downloading" ||
           rec.status === "starting" ||
           rec.status === "fetching_metadata" ||
-          rec.status === "muxing")
+          rec.status === "muxing" ||
+          rec.status === "trimming")
       ) {
         userPausedTaskIds.current.add(id);
         try {

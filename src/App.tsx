@@ -5,7 +5,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AlertCircle, KeyRound, ExternalLink, ShieldAlert, X, Sparkles, Globe, Sliders, Loader2, LogIn } from "lucide-react";
+import { AlertCircle, KeyRound, ExternalLink, ShieldAlert, X, Sparkles, Globe, Sliders, Loader2, LogIn, ArrowUp } from "lucide-react";
 
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -132,6 +132,18 @@ export default function App() {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const videoStreamCache = useRef<Map<string, string>>(new Map());
+  const [showBackToTop, setShowBackToTop] = useState(false);
+
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    const handleScroll = () => {
+      setShowBackToTop(el.scrollTop > 300);
+    };
+    el.addEventListener("scroll", handleScroll, { passive: true });
+    handleScroll();
+    return () => el.removeEventListener("scroll", handleScroll);
+  }, []);
 
   // ─── F-A1: Silent auto-retry for transient download failures ───
   // YouTube/CDNs intermittently throw 403 / rate-limits that yt-dlp reports
@@ -469,12 +481,12 @@ export default function App() {
       autoplay: false,
       // Downloads
       saveFolder: "Downloads/Devizee",
-      videoFolder: "",
-      audioFolder: "",
+      videoFolder: "Downloads/Devizee/Videos",
+      audioFolder: "Downloads/Devizee/Music",
       documentsFolder: "",
       compressedFolder: "",
       programsFolder: "",
-      subtitlesFolder: "",
+      subtitlesFolder: "Downloads/Devizee/Videos/Subtitles",
       tempFolder: "",
       autoOrganize: true,
 
@@ -526,15 +538,50 @@ export default function App() {
       cookiesFromBrowser: "none",
     };
 
+    const normalizeFolderDefaults = (cfg: any) => {
+      const normSave = (cfg.saveFolder || "").replace(/\\/g, "/");
+      const normSub = (cfg.subtitlesFolder || "").replace(/\\/g, "/");
+      const normAudio = (cfg.audioFolder || "").replace(/\\/g, "/");
+      const normVideo = (cfg.videoFolder || "").replace(/\\/g, "/");
+
+      const needsMigration =
+        normSave === "Downloads/Devizee" ||
+        normSave === "" ||
+        !cfg.videoFolder ||
+        !cfg.audioFolder ||
+        !cfg.subtitlesFolder ||
+        normSub.toLowerCase().endsWith("/subtitles") ||
+        normSub.toLowerCase() === "subtitles" ||
+        normAudio.toLowerCase().endsWith("/audio") ||
+        normVideo === "Videos";
+
+      if (needsMigration) {
+        cfg.videoFolder = "Downloads/Devizee/Videos";
+        cfg.audioFolder = "Downloads/Devizee/Music";
+        cfg.subtitlesFolder = "Downloads/Devizee/Videos/Subtitles";
+        if (normSave === "Downloads/Devizee" || normSave === "") {
+          cfg.saveFolder = "Downloads/Devizee";
+        }
+      }
+      return cfg;
+    };
+
     const savedV2 = localStorage.getItem("devizee_settings_v2");
     if (savedV2) {
       try {
         const parsed = JSON.parse(savedV2);
-        return {
+        let merged = {
           ...defaultSettings,
           ...parsed,
           downloadSubtitles: parsed.downloadSubtitles ?? false,
         };
+        merged = normalizeFolderDefaults(merged);
+        localStorage.setItem("devizee_settings_v2", JSON.stringify(merged));
+        invoke("save_db_setting", { key: "videoFolder", value: JSON.stringify(merged.videoFolder) }).catch(() => {});
+        invoke("save_db_setting", { key: "audioFolder", value: JSON.stringify(merged.audioFolder) }).catch(() => {});
+        invoke("save_db_setting", { key: "subtitlesFolder", value: JSON.stringify(merged.subtitlesFolder) }).catch(() => {});
+        invoke("save_db_setting", { key: "saveFolder", value: JSON.stringify(merged.saveFolder) }).catch(() => {});
+        return merged;
       } catch { }
     }
 
@@ -544,14 +591,19 @@ export default function App() {
       try {
         const parsed = JSON.parse(savedV1);
         delete parsed.downloadSubtitles;
-        const migrated = {
+        let migrated = {
           ...defaultSettings,
           ...parsed,
           downloadSubtitles: false,
         };
+        migrated = normalizeFolderDefaults(migrated);
         localStorage.setItem("devizee_settings_v2", JSON.stringify(migrated));
         localStorage.removeItem("devizee_settings");
         invoke("save_db_setting", { key: "downloadSubtitles", value: JSON.stringify(false) }).catch(() => {});
+        invoke("save_db_setting", { key: "videoFolder", value: JSON.stringify(migrated.videoFolder) }).catch(() => {});
+        invoke("save_db_setting", { key: "audioFolder", value: JSON.stringify(migrated.audioFolder) }).catch(() => {});
+        invoke("save_db_setting", { key: "subtitlesFolder", value: JSON.stringify(migrated.subtitlesFolder) }).catch(() => {});
+        invoke("save_db_setting", { key: "saveFolder", value: JSON.stringify(migrated.saveFolder) }).catch(() => {});
         return migrated;
       } catch { }
     }
@@ -576,6 +628,36 @@ export default function App() {
                 merged[k] = v;
               }
             }
+
+            const normSave = (merged.saveFolder || "").replace(/\\/g, "/");
+            const normSub = (merged.subtitlesFolder || "").replace(/\\/g, "/");
+            const normAudio = (merged.audioFolder || "").replace(/\\/g, "/");
+            const normVideo = (merged.videoFolder || "").replace(/\\/g, "/");
+
+            const needsMigration =
+              normSave === "Downloads/Devizee" ||
+              normSave === "" ||
+              !merged.videoFolder ||
+              !merged.audioFolder ||
+              !merged.subtitlesFolder ||
+              normSub.toLowerCase().endsWith("/subtitles") ||
+              normSub.toLowerCase() === "subtitles" ||
+              normAudio.toLowerCase().endsWith("/audio") ||
+              normVideo === "Videos";
+
+            if (needsMigration) {
+              merged.videoFolder = "Downloads/Devizee/Videos";
+              merged.audioFolder = "Downloads/Devizee/Music";
+              merged.subtitlesFolder = "Downloads/Devizee/Videos/Subtitles";
+              if (normSave === "Downloads/Devizee" || normSave === "") {
+                merged.saveFolder = "Downloads/Devizee";
+              }
+              invoke("save_db_setting", { key: "videoFolder", value: JSON.stringify(merged.videoFolder) }).catch(() => {});
+              invoke("save_db_setting", { key: "audioFolder", value: JSON.stringify(merged.audioFolder) }).catch(() => {});
+              invoke("save_db_setting", { key: "subtitlesFolder", value: JSON.stringify(merged.subtitlesFolder) }).catch(() => {});
+              invoke("save_db_setting", { key: "saveFolder", value: JSON.stringify(merged.saveFolder) }).catch(() => {});
+            }
+
             localStorage.setItem("devizee_settings_v2", JSON.stringify(merged));
             return merged;
           });
@@ -1410,6 +1492,7 @@ export default function App() {
           }
           clearTimeout(notificationTimer.current);
           notificationTimer.current = setTimeout(flushNotifications, 1800);
+          loadHistory();
         } else if (p.status === "error" && oldStatus !== "error") {
           if (!errorBatch.current.includes(p.task_id)) {
             errorBatch.current.push(p.task_id);
@@ -1463,6 +1546,7 @@ export default function App() {
           error_message: p.error || newHistory[idx].error_message,
           downloaded_bytes: p.downloaded_bytes || newHistory[idx].downloaded_bytes,
           total_bytes: p.total_bytes || newHistory[idx].total_bytes,
+          format: p.format || newHistory[idx].format,
         };
         return newHistory;
       });
@@ -1570,32 +1654,6 @@ export default function App() {
     }
   };
 
-function detectAudioMime(arr: Uint8Array): string {
-  if (arr.length >= 4) {
-    if (arr[0] === 0x1a && arr[1] === 0x45 && arr[2] === 0xdf && arr[3] === 0xa3) {
-      return "audio/webm";
-    }
-    if (arr[0] === 0x49 && arr[1] === 0x44 && arr[2] === 0x33) {
-      return "audio/mpeg";
-    }
-    if (arr[0] === 0xff && (arr[1] & 0xe0) === 0xe0) {
-      return "audio/mpeg";
-    }
-    if (arr[0] === 0x4f && arr[1] === 0x67 && arr[2] === 0x67 && arr[3] === 0x53) {
-      return "audio/ogg";
-    }
-    if (arr[0] === 0x52 && arr[1] === 0x49 && arr[2] === 0x46 && arr[3] === 0x46) {
-      return "audio/wav";
-    }
-    if (arr[0] === 0x66 && arr[1] === 0x4c && arr[2] === 0x61 && arr[3] === 0x43) {
-      return "audio/flac";
-    }
-  }
-  if (arr.length >= 8 && arr[4] === 0x66 && arr[5] === 0x74 && arr[6] === 0x79 && arr[7] === 0x70) {
-    return "audio/mp4";
-  }
-  return "audio/mp4";
-}
 
   // Audio preview playback handlers with instantaneous cache & seeking
   const toggleAudioPreview = async (targetUrl: string, songId: string, forceRefresh = false) => {
@@ -1678,25 +1736,24 @@ function detectAudioMime(arr: Uint8Array): string {
 
     setIsLoadingAudioId(songId);
 
+    // Root Cause Documented: The previous implementation fetched entire audio streams via Tauri byte
+    // buffers (fetch_audio_bytes), converting multi-megabyte payloads to JavaScript arrays, choking IPC
+    // serialization and causing playback failures and freezes.
+    // Clean Solution: Stream directly using direct audio/video stream URL (get_video_stream_url) with
+    // a native <audio> element and cached stream URL / blob caching.
     try {
-      const bytes: number[] = await invoke("fetch_audio_bytes", { url: cleanUrl });
+      const streamUrl = await invoke<string>("get_video_stream_url", {
+        url: cleanUrl,
+        cookies_from_browser: settings.cookiesFromBrowser && settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null,
+      });
+
       if (previewingIdRef.current !== songId) {
         return;
       }
-      // Guard: if backend returned a tiny payload, it's almost certainly an HTTP
-      // error page (403, 404, etc.) wrapped as bytes, not real audio.
-      if (!bytes || bytes.length < 4096) {
-        throw new Error(
-          `Audio fetch returned ${bytes?.length ?? 0} bytes — likely an HTTP error, not real audio.`
-        );
-      }
-      const u8 = new Uint8Array(bytes);
-      const mime = detectAudioMime(u8);
-      const blob = new Blob([u8], { type: mime });
-      const blobUrl = URL.createObjectURL(blob);
-      cacheAudioBlobUrl(songId, blobUrl);
+
+      cacheAudioBlobUrl(songId, streamUrl);
       if (audioRef.current && previewingIdRef.current === songId) {
-        audioRef.current.src = blobUrl;
+        audioRef.current.src = streamUrl;
         audioRef.current.load();
         await audioRef.current.play();
         setisAudioElementPlaying(true);
@@ -2015,14 +2072,7 @@ function detectAudioMime(arr: Uint8Array): string {
       audio_formats: [],
       formats: [],
     });
-    setSelectedFormat({
-      format_id: "preset_1080p",
-      label: "1080p (Full HD)",
-      ext: "mp4",
-      is_audio_only: false,
-      resolution: "1080p",
-      filesize_approx: null,
-    });
+    setSelectedFormat(null);
 
     try {
       if (listId) {
@@ -2113,6 +2163,46 @@ function detectAudioMime(arr: Uint8Array): string {
       if (thisSeq !== analysisSeqRef.current) return;
       const errStr = err ? err.toString() : "Unknown error";
       const lower = errStr.toLowerCase();
+      if (errStr.includes("TIMEOUT_UNKNOWN")) {
+        setVideoInfo({
+          id: videoId || `media_${Date.now()}`,
+          title: "Format detection timed out",
+          url: clean,
+          thumbnail: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+          duration: null,
+          duration_string: "--:--",
+          uploader: "Platform Server",
+          video_formats: [
+            {
+              format_id: "bestvideo+bestaudio/best",
+              label: "Standard Quality (Direct Download)",
+              ext: "mp4",
+              is_audio_only: false,
+              resolution: "Auto",
+              filesize_approx: null,
+              is_highest_available: true,
+            },
+          ],
+          audio_formats: [
+            {
+              format_id: "bestaudio/best",
+              label: "MP3 Audio (Standard)",
+              ext: "mp3",
+              is_audio_only: true,
+              resolution: null,
+              filesize_approx: null,
+              is_highest_available: true,
+            },
+          ],
+          formats: [],
+          has_subtitles: false,
+          subtitle_languages: [],
+          chapters: [],
+          preview_restricted: true,
+        });
+        setFetchError("");
+        return;
+      }
       if (errStr.includes("PREVIEW_RESTRICTED")) {
         setVideoInfo((prev) => ({
           ...(prev || {
@@ -3129,7 +3219,7 @@ function detectAudioMime(arr: Uint8Array): string {
                       </h4>
                       <p className="text-body-sm text-secondary leading-relaxed">
                         This media requires an account login, age verification, or private session cookies (YouTube, Coursera, Instagram, TikTok, Twitter/X, Reddit, etc.).
-                        Devizee provides secure in-app WebView authentication with Windows EFS encryption, avoiding Chrome/Edge database locks.
+                        Devizee provides secure in-app WebView authentication with Windows DPAPI encryption, avoiding Chrome/Edge database locks.
                       </p>
                       <div className="text-caption text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded px-2.5 py-1.5 mt-1 flex items-center gap-1.5">
                         <KeyRound size={12} className="text-amber-300 shrink-0" />
@@ -3428,6 +3518,7 @@ function detectAudioMime(arr: Uint8Array): string {
               audioRef={audioRef}
               activeVideoInfo={videoInfo}
               activeVideoId={videoInfo?.id || null}
+              nowPlaying={nowPlaying}
             />
           )}
 
@@ -3648,6 +3739,20 @@ function detectAudioMime(arr: Uint8Array): string {
         onMarkAllRead={handleMarkAllAnnouncementsRead}
         onMarkRead={handleMarkAnnouncementRead}
       />
+
+      {/* Back to Top Smooth Scroll Button (Dashboard & Downloads pages) */}
+      {showBackToTop && (activeTab === "dashboard" || activeTab === "downloads") && (
+        <button
+          onClick={() => {
+            mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          className="fixed bottom-6 right-6 z-40 p-3 rounded-full bg-accent text-white shadow-floating hover:bg-accent-hover active:scale-95 transition-all animate-in fade-in zoom-in-90 cursor-pointer flex items-center justify-center border border-white/20"
+          title="Back to top"
+          aria-label="Back to top"
+        >
+          <ArrowUp size={18} />
+        </button>
+      )}
 
       {/* Floating Notice Toast: Equalizer on YouTube Streams */}
       {eqWarningToast && (

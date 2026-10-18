@@ -18,7 +18,7 @@ pub mod status;
 pub use download::{
     cancel_download, cleanup_orphan_parts, pause_download, start_download, DownloadProgressPayload,
 };
-pub use engine::{compute_file_sha256, get_ffmpeg_path, get_yt_dlp_path};
+pub use engine::{compute_file_sha256, get_ffmpeg_path, get_ffprobe_path, get_yt_dlp_path};
 pub use metadata::{
     cookies_args, is_known_drm_service, Chapter, FormatOption, PlaylistEntry, PlaylistInfo,
     VideoInfo,
@@ -66,12 +66,18 @@ pub(crate) fn run_command_with_timeout(
                 {
                     let mut kill = Command::new("taskkill");
                     kill.args(["/F", "/T", "/PID", &pid.to_string()]);
+                    kill.stdout(Stdio::null());
+                    kill.stderr(Stdio::null());
                     kill.creation_flags(0x08000000);
                     let _ = kill.status();
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
-                    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+                    let mut kill = Command::new("kill");
+                    kill.args(["-9", &pid.to_string()]);
+                    kill.stdout(Stdio::null());
+                    kill.stderr(Stdio::null());
+                    let _ = kill.status();
                 }
             } else {
                 eprintln!(
@@ -1074,7 +1080,7 @@ pub fn run() {
                                                     recs.into_iter()
                                                         .find(|r| r.id == task_id)
                                                 })
-                                                .map(|r| r.status == DownloadStatus::Muxing)
+                                                .map(|r| r.status == DownloadStatus::Muxing || r.status == DownloadStatus::Trimming)
                                                 .unwrap_or(false),
                                             Err(_) => false,
                                         }
@@ -1082,7 +1088,7 @@ pub fn run() {
 
                                     if is_muxing {
                                         eprintln!(
-                                            "[Devizee Sleep] Skipping Muxing task {} — ffmpeg can finish after wake",
+                                            "[Devizee Sleep] Skipping Muxing/Trimming task {} — ffmpeg can finish after wake",
                                             task_id
                                         );
                                         continue;
@@ -1135,6 +1141,7 @@ pub fn run() {
                                             file_path: None,
                                             downloaded_bytes: None,
                                             total_bytes: None,
+                                            format: None,
                                         },
                                     );
                                 }
@@ -1320,6 +1327,7 @@ pub fn run() {
             save_db_setting,
             auth::open_in_app_login,
             auth::save_session_cookies,
+            auth::probe_session,
             auth::get_session_status,
             auth::get_all_sessions,
             auth::clear_session,

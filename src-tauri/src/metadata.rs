@@ -16,6 +16,8 @@ pub struct FormatOption {
     pub is_audio_only: bool,
     pub resolution: Option<String>,
     pub filesize_approx: Option<u64>,
+    #[serde(default)]
+    pub is_highest_available: bool,
 }
 
 /// Chapter marker extracted from video metadata
@@ -195,70 +197,15 @@ pub async fn fetch_video_info(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-    // F-20: 30s timeout so a hung YouTube response can't freeze the UI
-    let mut output = run_command_with_timeout(cmd, 30, "yt-dlp metadata fetch")?;
-
-    if !output.status.success() {
-        let initial_stderr = String::from_utf8_lossy(&output.stderr);
-        let initial_err_lower = initial_stderr.to_lowercase();
-        let is_age_issue = initial_err_lower.contains("age-restricted")
-            || initial_err_lower.contains("age restricted")
-            || initial_err_lower.contains("age verification")
-            || initial_err_lower.contains("sign in to confirm your age");
-
-        let has_cookies = !auth_cookie_args.is_empty() || cookies_from_browser.is_some();
-        if is_age_issue {
-            // Automated client fallback chain: web_safari,tv_embedded -> tv_embedded
-            let clients_to_try = ["web_safari,tv_embedded", "tv_embedded"];
-            for client_arg in clients_to_try {
-                let mut retry_cmd = Command::new(&yt_dlp_path);
-                retry_cmd.args([
-                    "--dump-single-json",
-                    "--no-playlist",
-                    "--skip-download",
-                    "--no-warnings",
-                    "--force-ipv4",
-                    "--geo-bypass",
-                    "--socket-timeout",
-                    "30",
-                    "--retries",
-                    "3",
-                    "--compat-options",
-                    "no-youtube-unavailable-videos",
-                    "--extractor-args",
-                    &format!("youtube:player_client={}", client_arg),
-                    "--js-runtimes",
-                    "node",
-                ]);
-
-                if allow_insecure_ssl == Some(true) {
-                    retry_cmd.arg("--no-check-certificates");
-                }
-
-                if !auth_cookie_args.is_empty() {
-                    for arg in &auth_cookie_args {
-                        retry_cmd.arg(arg);
-                    }
-                } else if has_cookies {
-                    for arg in cookies_args(cookies_from_browser.clone()) {
-                        retry_cmd.arg(arg);
-                    }
-                }
-                retry_cmd.arg("--");
-                retry_cmd.arg(&target_url);
-
-                #[cfg(target_os = "windows")]
-                retry_cmd.creation_flags(0x08000000);
-
-                if let Ok(retry_output) = run_command_with_timeout(retry_cmd, 30, "yt-dlp metadata retry") {
-                    if retry_output.status.success() {
-                        output = retry_output;
-                        break;
-                    }
-                }
+    // 35s metadata timeout: allows yt-dlp enough headroom for JS signature extraction, cold starts and network latency
+    let output = run_command_with_timeout(cmd, 35, "yt-dlp metadata fetch")
+        .map_err(|e| {
+            if e.to_lowercase().contains("timed out") {
+                "TIMEOUT_UNKNOWN: Platform response timed out after 35s. Format options could not be verified.".to_string()
+            } else {
+                e
             }
-        }
-    }
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -289,7 +236,7 @@ pub async fn fetch_video_info(
             || err_lower.contains("read timeout")
             || err_lower.contains("connection timed out")
         {
-            return Err("Network timeout. Please check your internet connection and try again.".to_string());
+            return Err("TIMEOUT_UNKNOWN: Platform response timed out after 35s. Format options could not be verified.".to_string());
         } else if err_lower.contains("sign in to confirm")
             || err_lower.contains("login required")
             || err_lower.contains("requires login")
@@ -391,82 +338,222 @@ pub async fn fetch_video_info(
     let mut video_formats: Vec<FormatOption> = Vec::new();
     let mut audio_formats: Vec<FormatOption> = Vec::new();
 
-    // -- VIDEO FORMATS (Primary + Dropdown) --
-    // Universal selector: prioritizes H.264 (AVC) video and AAC (M4A) audio for 100% native compatibility
-    // with video editors (Adobe Premiere Pro, DaVinci Resolve, Final Cut Pro),
-    // handles both landscape (height<=X) and vertical (width<=X, e.g. TikTok/Reels)
-    // with /best failsafe so format resolution never errors out on any site.
-    video_formats.push(FormatOption {
-        format_id: "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=1080]+bestaudio/best".to_string(),
-        label: "1080p (Full HD)".to_string(),
-        ext: "mp4".to_string(),
-        is_audio_only: false,
-        resolution: Some("1080p".to_string()),
-        filesize_approx: None,
-    });
+    // Inspect the raw yt-dlp formats JSON array for actual available resolutions and approximate sizes
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut detected_resolutions = BTreeSet::new();
+    let mut res_filesizes: BTreeMap<u64, u64> = BTreeMap::new();
 
-    video_formats.push(FormatOption {
-        format_id: "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=720]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/bestvideo[width<=720]+bestaudio/best[width<=720]/best".to_string(),
-        label: "720p (HD)".to_string(),
-        ext: "mp4".to_string(),
-        is_audio_only: false,
-        resolution: Some("720p".to_string()),
-        filesize_approx: None,
-    });
+    let mut best_audio_filesize: u64 = 0;
+    if let Some(formats_arr) = json_val.get("formats").and_then(|f| f.as_array()) {
+        for f in formats_arr {
+            let is_audio_stream = f.get("vcodec").and_then(|v| v.as_str()) == Some("none")
+                || (f.get("acodec").and_then(|a| a.as_str()).map(|a| a != "none").unwrap_or(false)
+                    && f.get("height").and_then(|h| h.as_u64()).unwrap_or(0) == 0);
+            if is_audio_stream {
+                let sz = f.get("filesize").and_then(|s| s.as_u64())
+                    .or_else(|| f.get("filesize_approx").and_then(|s| s.as_u64()))
+                    .unwrap_or(0);
+                if sz > best_audio_filesize {
+                    best_audio_filesize = sz;
+                }
+            }
+        }
 
-    video_formats.push(FormatOption {
-        format_id: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio[ext=m4a]/bestvideo+bestaudio/best".to_string(),
-        label: "Best Quality (Auto-Mux)".to_string(),
-        ext: "mp4".to_string(),
-        is_audio_only: false,
-        resolution: Some("Max".to_string()),
-        filesize_approx: None,
-    });
+        for f in formats_arr {
+            let vcodec_str = f.get("vcodec").and_then(|v| v.as_str());
+            let is_not_video = vcodec_str == Some("none");
+            if is_not_video {
+                continue;
+            }
 
-    video_formats.push(FormatOption {
-        format_id: "bestvideo[height<=2160]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best[height<=2160]/bestvideo[width<=2160]+bestaudio/best[width<=2160]/best".to_string(),
-        label: "4K (2160p Ultra HD)".to_string(),
-        ext: "mp4".to_string(),
-        is_audio_only: false,
-        resolution: Some("2160p".to_string()),
-        filesize_approx: None,
-    });
+            let mut h = f.get("height").and_then(|h| h.as_u64()).unwrap_or(0);
+            let w = f.get("width").and_then(|w| w.as_u64()).unwrap_or(0);
 
-    video_formats.push(FormatOption {
-        format_id: "bestvideo[height<=1440]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best[height<=1440]/bestvideo[width<=1440]+bestaudio/best[width<=1440]/best".to_string(),
-        label: "2K (1440p QHD)".to_string(),
-        ext: "mp4".to_string(),
-        is_audio_only: false,
-        resolution: Some("1440p".to_string()),
-        filesize_approx: None,
-    });
+            if h == 0 {
+                if let Some(res_str) = f.get("resolution").and_then(|r| r.as_str()) {
+                    if let Some((_, h_part)) = res_str.split_once('x') {
+                        h = h_part.trim().parse::<u64>().unwrap_or(0);
+                    }
+                }
+            }
 
-    video_formats.push(FormatOption {
-        format_id: "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=480]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/bestvideo[width<=480]+bestaudio/best[width<=480]/best".to_string(),
-        label: "480p (Standard)".to_string(),
-        ext: "mp4".to_string(),
-        is_audio_only: false,
-        resolution: Some("480p".to_string()),
-        filesize_approx: None,
-    });
+            if h == 0 && w == 0 {
+                continue;
+            }
 
-    video_formats.push(FormatOption {
-        format_id: "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/bestvideo[width<=360]+bestaudio/best[width<=360]/best".to_string(),
-        label: "360p (Data Saver)".to_string(),
-        ext: "mp4".to_string(),
-        is_audio_only: false,
-        resolution: Some("360p".to_string()),
-        filesize_approx: None,
-    });
+            // Normalization: for vertical videos (height > width), the resolution tier is width
+            let mut effective_h = if h > 0 && w > 0 && h > w {
+                w
+            } else {
+                h
+            };
+
+            // Handle cinema widescreen formats (e.g. 1920x800 -> 1080p, 2560x1080 -> 1440p, 3840x1600 -> 2160p)
+            if w >= 7680 && effective_h >= 3200 {
+                effective_h = 4320;
+            } else if w >= 3840 && effective_h >= 1600 {
+                effective_h = 2160;
+            } else if w >= 2560 && effective_h >= 1000 {
+                effective_h = 1440;
+            } else if w >= 1920 && effective_h >= 800 {
+                effective_h = 1080;
+            } else if w >= 1280 && effective_h >= 540 {
+                effective_h = 720;
+            } else if w >= 854 && effective_h >= 360 {
+                effective_h = 480;
+            } else if w >= 640 && effective_h >= 270 {
+                effective_h = 360;
+            }
+
+            let tier = if effective_h >= 3800 {
+                4320
+            } else if effective_h >= 2000 {
+                2160
+            } else if effective_h >= 1300 {
+                1440
+            } else if effective_h >= 900 {
+                1080
+            } else if effective_h >= 600 {
+                720
+            } else if effective_h >= 420 {
+                480
+            } else if effective_h >= 300 {
+                360
+            } else if effective_h >= 200 {
+                240
+            } else if effective_h >= 100 {
+                144
+            } else {
+                0
+            };
+
+            if tier > 0 {
+                detected_resolutions.insert(tier);
+                let raw_size = f.get("filesize").and_then(|s| s.as_u64())
+                    .or_else(|| f.get("filesize_approx").and_then(|s| s.as_u64()))
+                    .unwrap_or(0);
+                if raw_size > 0 {
+                    let total_approx = if vcodec_str.is_some() && f.get("acodec").and_then(|a| a.as_str()) == Some("none") {
+                        raw_size + best_audio_filesize
+                    } else {
+                        raw_size
+                    };
+                    let cur = res_filesizes.entry(tier).or_insert(0);
+                    if total_approx > *cur {
+                        *cur = total_approx;
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback if raw formats did not report individual stream heights
+    if detected_resolutions.is_empty() {
+        if let Some(top_h) = json_val.get("height").and_then(|h| h.as_u64()) {
+            let max_tier = if top_h >= 3800 { 4320 }
+                else if top_h >= 2000 { 2160 }
+                else if top_h >= 1300 { 1440 }
+                else if top_h >= 900 { 1080 }
+                else if top_h >= 600 { 720 }
+                else if top_h >= 420 { 480 }
+                else { 360 };
+            for &t in &[4320, 2160, 1440, 1080, 720, 480, 360] {
+                if t <= max_tier {
+                    detected_resolutions.insert(t);
+                }
+            }
+        } else {
+            detected_resolutions.insert(1080);
+            detected_resolutions.insert(720);
+            detected_resolutions.insert(480);
+            detected_resolutions.insert(360);
+        }
+    }
+
+    let max_height = detected_resolutions.iter().next_back().copied().unwrap_or(1080);
+
+    let standard_tiers: &[(u64, &str, &str, &str)] = &[
+        (
+            4320,
+            "bestvideo[height<=4320]+bestaudio[ext=m4a]/bestvideo[height<=4320]+bestaudio/best[height<=4320]/bestvideo[width<=4320]+bestaudio/best[width<=4320]/best",
+            "8K (4320p Ultra HD)",
+            "4320p",
+        ),
+        (
+            2160,
+            "bestvideo[height<=2160]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best[height<=2160]/bestvideo[width<=2160]+bestaudio/best[width<=2160]/best",
+            "4K (2160p Ultra HD)",
+            "2160p",
+        ),
+        (
+            1440,
+            "bestvideo[height<=1440]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best[height<=1440]/bestvideo[width<=1440]+bestaudio/best[width<=1440]/best",
+            "2K (1440p QHD)",
+            "1440p",
+        ),
+        (
+            1080,
+            "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=1080]+bestaudio/best",
+            "1080p (Full HD)",
+            "1080p",
+        ),
+        (
+            720,
+            "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=720]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/bestvideo[width<=720]+bestaudio/best[width<=720]/best",
+            "720p (HD)",
+            "720p",
+        ),
+        (
+            480,
+            "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=480]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/bestvideo[width<=480]+bestaudio/best[width<=480]/best",
+            "480p (Standard)",
+            "480p",
+        ),
+        (
+            360,
+            "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/bestvideo[width<=360]+bestaudio/best[width<=360]/best",
+            "360p (Data Saver)",
+            "360p",
+        ),
+        (
+            240,
+            "bestvideo[height<=240]+bestaudio/best[height<=240]/best",
+            "240p (Low)",
+            "240p",
+        ),
+        (
+            144,
+            "bestvideo[height<=144]+bestaudio/best[height<=144]/best",
+            "144p (Minimum)",
+            "144p",
+        ),
+    ];
+
+    for &(tier, fmt_id, label, res_str) in standard_tiers {
+        if detected_resolutions.contains(&tier) {
+            let approx = res_filesizes.get(&tier).copied().filter(|&s| s > 0);
+            video_formats.push(FormatOption {
+                format_id: fmt_id.to_string(),
+                label: label.to_string(),
+                ext: "mp4".to_string(),
+                is_audio_only: false,
+                resolution: Some(res_str.to_string()),
+                filesize_approx: approx,
+                is_highest_available: tier == max_height,
+            });
+        }
+    }
 
     // -- AUDIO FORMATS (Primary + Dropdown) --
+    let approx_audio_size = if best_audio_filesize > 0 { Some(best_audio_filesize) } else { None };
     audio_formats.push(FormatOption {
         format_id: "bestaudio/best".to_string(),
         label: "MP3 (320 kbps)".to_string(),
         ext: "mp3".to_string(),
         is_audio_only: true,
         resolution: None,
-        filesize_approx: None,
+        filesize_approx: approx_audio_size,
+        is_highest_available: false,
     });
 
     audio_formats.push(FormatOption {
@@ -475,7 +562,8 @@ pub async fn fetch_video_info(
         ext: "m4a".to_string(),
         is_audio_only: true,
         resolution: None,
-        filesize_approx: None,
+        filesize_approx: approx_audio_size,
+        is_highest_available: false,
     });
 
     audio_formats.push(FormatOption {
@@ -484,7 +572,8 @@ pub async fn fetch_video_info(
         ext: "flac".to_string(),
         is_audio_only: true,
         resolution: None,
-        filesize_approx: None,
+        filesize_approx: approx_audio_size,
+        is_highest_available: false,
     });
 
     audio_formats.push(FormatOption {
@@ -493,7 +582,8 @@ pub async fn fetch_video_info(
         ext: "wav".to_string(),
         is_audio_only: true,
         resolution: None,
-        filesize_approx: None,
+        filesize_approx: approx_audio_size,
+        is_highest_available: false,
     });
 
     audio_formats.push(FormatOption {
@@ -502,7 +592,8 @@ pub async fn fetch_video_info(
         ext: "opus".to_string(),
         is_audio_only: true,
         resolution: None,
-        filesize_approx: None,
+        filesize_approx: approx_audio_size,
+        is_highest_available: false,
     });
 
     let mut formats = video_formats.clone();

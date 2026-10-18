@@ -364,10 +364,17 @@ export function SettingsTab({
     const handleSaveSession = async (site: string) => {
         setIsSavingSession(true);
         try {
-            const status = await invoke<SessionStatus>("save_session_cookies", { site });
+            const probe = await invoke<{ success: boolean; message: string }>("save_session_cookies", {
+                site,
+                probeUrl: null,
+            });
             await loadSessions();
-            setActiveLoginSite(null);
-            setAuthFeedback(`Session saved for ${site}! ${status.cookie_count} cookies securely encrypted.`);
+            if (probe.success) {
+                setActiveLoginSite(null);
+                setAuthFeedback(`Session saved for ${site}! ${probe.message}`);
+            } else {
+                setAuthFeedback(`Verification warning: ${probe.message} Please finish signing in before closing.`);
+            }
         } catch (err: any) {
             setAuthFeedback(`Failed to save session cookies: ${err}`);
         } finally {
@@ -757,10 +764,10 @@ export function SettingsTab({
                             <input
                                 type="text"
                                 readOnly
-                                placeholder={`${settings.saveFolder || "Downloads/Devizee"}/Audio`}
+                                placeholder={`${settings.saveFolder || "Downloads/Devizee"}/Music`}
                                 value={settings.audioFolder || ""}
                                 className="settings-input"
-                                title={settings.audioFolder || `${settings.saveFolder || "Downloads/Devizee"}/Audio`}
+                                title={settings.audioFolder || `${settings.saveFolder || "Downloads/Devizee"}/Music`}
                             />
                             <button
                                 type="button"
@@ -790,10 +797,10 @@ export function SettingsTab({
                             <input
                                 type="text"
                                 readOnly
-                                placeholder={`${settings.saveFolder || "Downloads/Devizee"}/subtitles`}
+                                placeholder={`${settings.saveFolder || "Downloads/Devizee"}/Videos/Subtitles`}
                                 value={settings.subtitlesFolder || ""}
                                 className="settings-input"
-                                title={settings.subtitlesFolder || `${settings.saveFolder || "Downloads/Devizee"}/subtitles`}
+                                title={settings.subtitlesFolder || `${settings.saveFolder || "Downloads/Devizee"}/Videos/Subtitles`}
                             />
                             <button
                                 type="button"
@@ -804,7 +811,7 @@ export function SettingsTab({
                             </button>
                             <button
                                 type="button"
-                                onClick={() => openFolder(settings.subtitlesFolder || (settings.saveFolder ? `${settings.saveFolder}/subtitles` : null))}
+                                onClick={() => openFolder(settings.subtitlesFolder || (settings.saveFolder ? `${settings.saveFolder}/Videos/Subtitles` : "Downloads/Devizee/Videos/Subtitles"))}
                                 className="px-2.5 py-1 rounded-md bg-surface-2 hover:bg-surface-3 text-caption text-secondary hover:text-primary border border-border-subtle cursor-pointer flex items-center gap-1"
                                 title="Open Subtitles Folder"
                             >
@@ -1310,13 +1317,21 @@ export function SettingsTab({
             {activeSection === "accounts" && (
                 <div className="space-y-6 animate-in fade-in duration-fast">
                     <SettingsSection title="Accounts & Sessions" icon={<KeyRound size={16} />}>
-                        <div className="p-3.5 bg-surface-2/60 rounded-xl border border-border-subtle text-caption text-secondary space-y-1.5">
-                            <p className="font-semibold text-primary">In-App Authentication (Cookie Sessions)</p>
+                        <div className="p-3.5 bg-surface-2/60 rounded-xl border border-border-subtle text-caption text-secondary space-y-2">
+                            <p className="font-semibold text-primary">In-App Authentication (Cookie Vault)</p>
                             <p>
                                 Sign in directly within Devizee to download private, age-restricted, or member-only media without touching external browser databases or risking DPAPI locks.
                             </p>
-                            <p>
-                                Sessions are stored in Netscape cookie format at <code className="text-xs bg-surface-3 px-1.5 py-0.5 rounded text-primary">%LOCALAPPDATA%\Devizee\cookies\&lt;site&gt;.txt</code> and encrypted with Windows EFS.
+                            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-medium space-y-1">
+                                <p className="font-semibold flex items-center gap-1.5">
+                                    <span>⚠️ Recommended: Use a Secondary Account</span>
+                                </p>
+                                <p>
+                                    Automated extractors can trigger temporary platform rate limits or bot-detection challenges. We strongly recommend using a secondary account rather than your primary personal account.
+                                </p>
+                            </div>
+                            <p className="text-xs text-tertiary">
+                                Sessions are encrypted with Windows DPAPI at <code className="text-xs bg-surface-3 px-1.5 py-0.5 rounded text-primary">%LOCALAPPDATA%\Devizee\vault\&lt;site&gt;.enc</code>. Ephemeral per-download copies are staged in memory/temp and erased upon task completion.
                             </p>
                         </div>
 

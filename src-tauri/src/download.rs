@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 
 use crate::db;
-use crate::engine::{get_ffmpeg_path, get_yt_dlp_path};
+use crate::engine::{get_ffmpeg_path, get_ffprobe_path, get_yt_dlp_path};
 use crate::is_safe_to_kill;
 use crate::metadata::cookies_args;
 use crate::status::DownloadStatus;
@@ -28,6 +28,158 @@ pub struct DownloadProgressPayload {
     pub file_path: Option<String>,
     pub downloaded_bytes: Option<String>,
     pub total_bytes: Option<String>,
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+/// Probes a downloaded media file using ffprobe to extract actual resolution and codec.
+pub fn probe_file_format(
+    app: &tauri::AppHandle,
+    file_path: &std::path::Path,
+    is_audio_only: bool,
+    download_sections: Option<&str>,
+) -> Option<String> {
+    let ffprobe_path = get_ffprobe_path(app)?;
+
+    // 1. Video stream probe: query v:0 codec_name and height
+    if !is_audio_only {
+        let mut cmd = Command::new(&ffprobe_path);
+        cmd.args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,width,height",
+            "-of",
+            "csv=p=0",
+        ]);
+        cmd.arg(file_path);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+
+        if let Ok(output) = cmd.output() {
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let trimmed = stdout.trim();
+                if !trimmed.is_empty() {
+                    let parts: Vec<&str> = trimmed
+                        .split([',', '\n', '\r'])
+                        .filter(|s| !s.trim().is_empty())
+                        .collect();
+                    let mut codec_found: Option<String> = None;
+                    let mut width_found: Option<u64> = None;
+                    let mut height_found: Option<u64> = None;
+
+                    for part in parts {
+                        let p = part.trim();
+                        if let Ok(num) = p.parse::<u64>() {
+                            if width_found.is_none() {
+                                width_found = Some(num);
+                            } else if height_found.is_none() {
+                                height_found = Some(num);
+                            }
+                        } else if !p.is_empty() {
+                            codec_found = Some(p.to_string());
+                        }
+                    }
+
+                    let (w, h) = match (width_found, height_found) {
+                        (Some(w), Some(h)) => (w.max(h), w.min(h)),
+                        (Some(w), None) => (w, 0),
+                        (None, Some(h)) => (0, h),
+                        _ => (0, 0),
+                    };
+
+                    if w > 0 || h > 0 {
+                        let codec_lower = codec_found.as_deref().unwrap_or("").to_lowercase();
+                        let codec_label = match codec_lower.as_str() {
+                            "av01" | "av1" => "AV1",
+                            "vp9" | "vp09" => "VP9",
+                            "h264" | "avc" | "avc1" => "H.264",
+                            "hevc" | "h265" | "hev1" | "hvc1" => "HEVC",
+                            "vp8" => "VP8",
+                            other if !other.is_empty() => other,
+                            _ => "Video",
+                        };
+
+                        let res_label = if w >= 7680 || h >= 4320 {
+                            "8K".to_string()
+                        } else if w >= 3840 || h >= 2160 {
+                            "4K".to_string()
+                        } else if w >= 2560 || h >= 1440 {
+                            "2K".to_string()
+                        } else if w >= 1920 || h >= 1080 {
+                            "1080p".to_string()
+                        } else if w >= 1280 || h >= 720 {
+                            "720p".to_string()
+                        } else if w >= 854 || h >= 480 {
+                            "480p".to_string()
+                        } else if w >= 640 || h >= 360 {
+                            "360p".to_string()
+                        } else if w >= 426 || h >= 240 {
+                            "240p".to_string()
+                        } else if w >= 256 || h >= 144 {
+                            "144p".to_string()
+                        } else {
+                            format!("{}p", h.max(w))
+                        };
+
+                        let clip_suffix = if download_sections.map(|s| !s.trim().is_empty()).unwrap_or(false) {
+                            format!(" [Clip {}]", download_sections.unwrap().trim())
+                        } else {
+                            String::new()
+                        };
+
+                        return Some(format!("{} ({}){}", res_label, codec_label, clip_suffix));
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Audio-only stream probe: query a:0 codec_name
+    let mut cmd_audio = Command::new(&ffprobe_path);
+    cmd_audio.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=codec_name",
+        "-of",
+        "csv=p=0",
+    ]);
+    cmd_audio.arg(file_path);
+    #[cfg(target_os = "windows")]
+    cmd_audio.creation_flags(0x08000000);
+
+    if let Ok(output) = cmd_audio.output() {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let codec = stdout.trim();
+            if !codec.is_empty() {
+                let codec_lower = codec.to_lowercase();
+                let codec_label = match codec_lower.as_str() {
+                    "aac" | "mp4a" => "AAC",
+                    "mp3" => "MP3",
+                    "opus" => "Opus",
+                    "flac" => "FLAC",
+                    "vorbis" => "Vorbis",
+                    "wav" | "pcm_s16le" => "WAV",
+                    other => other,
+                };
+                let clip_suffix = if download_sections.map(|s| !s.trim().is_empty()).unwrap_or(false) {
+                    format!(" [Clip {}]", download_sections.unwrap().trim())
+                } else {
+                    String::new()
+                };
+                return Some(format!("Audio ({}){}", codec_label, clip_suffix));
+            }
+        }
+    }
+
+    None
 }
 
 pub(crate) fn categorize_error(stderr: &str) -> &'static str {
@@ -308,7 +460,21 @@ fn sanitize_stderr_for_logging(stderr: &str) -> String {
             cleaned = cleaned.replace(&userprofile, "%USERPROFILE%");
         }
     }
-    cleaned
+    if let Ok(localappdata) = std::env::var("LOCALAPPDATA") {
+        if !localappdata.is_empty() {
+            cleaned = cleaned.replace(&localappdata, "%LOCALAPPDATA%");
+        }
+    }
+    // Redact cookie paths and cookie arguments
+    let mut sanitized_lines = Vec::new();
+    for line in cleaned.lines() {
+        if line.contains("--cookies") || line.contains("cookies.txt") || line.contains(".enc") {
+            sanitized_lines.push("[REDACTED_COOKIE_DIAGNOSTIC]");
+        } else {
+            sanitized_lines.push(line);
+        }
+    }
+    sanitized_lines.join("\n")
 }
 
 pub(crate) fn log_download_error(
@@ -443,7 +609,7 @@ pub(crate) fn resolve_output_dir(
 
     let (default_subfolder, target_override) =
         if is_audio_only || ["mp3", "m4a", "flac", "wav", "opus", "aac"].contains(&ext_str) {
-            ("Audio", audio_dir)
+            ("Music", audio_dir)
         } else if ["mp4", "mkv", "webm", "avi", "mov"].contains(&ext_str) {
             ("Videos", video_dir)
         } else if ["zip", "rar", "7z", "tar", "gz"].contains(&ext_str) {
@@ -461,6 +627,12 @@ pub(crate) fn resolve_output_dir(
             let p = PathBuf::from(dir.trim());
             if p.is_absolute() {
                 p
+            } else if dir.trim().starts_with("Downloads/") || dir.trim().starts_with("Downloads\\") {
+                let trimmed = dir
+                    .trim()
+                    .trim_start_matches("Downloads/")
+                    .trim_start_matches("Downloads\\");
+                home_downloads.join(trimmed)
             } else {
                 resolved_base.join(p)
             }
@@ -749,11 +921,65 @@ pub async fn start_download(
     let _ = std::fs::create_dir_all(&job_temp_dir);
     let resolved_temp_dir = Some(job_temp_dir.clone());
 
-    let template = filename_template
+fn disambiguate_filename_template(
+    target_dir: &std::path::Path,
+    title: &str,
+    ext: &str,
+    format_label: Option<&str>,
+    base_template: &str,
+) -> String {
+    if !base_template.contains("%(title)s.%(ext)s") && !base_template.contains("%(title)") {
+        return base_template.to_string();
+    }
+
+    let stem = sanitize_clean_stem(title);
+    let target_file = target_dir.join(format!("{}.{}", stem, ext));
+
+    if !target_file.exists() {
+        return base_template.to_string();
+    }
+
+    let quality_tag = format_label
+        .map(|l| {
+            l.split([' ', '(', '['])
+                .next()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "copy".to_string());
+
+    let candidate_file = target_dir.join(format!("{} [{}].{}", stem, quality_tag, ext));
+    if !candidate_file.exists() {
+        return base_template.replace("%(title)s", &format!("%(title)s [{}]", quality_tag));
+    }
+
+    for i in 1..=50 {
+        let numbered = target_dir.join(format!("{} [{}_{}].{}", stem, quality_tag, i, ext));
+        if !numbered.exists() {
+            return base_template.replace("%(title)s", &format!("%(title)s [{}_{}]", quality_tag, i));
+        }
+    }
+
+    base_template.to_string()
+}
+
+    let raw_template = filename_template
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .unwrap_or("%(title)s.%(ext)s");
+
+    let template = disambiguate_filename_template(
+        &download_dir,
+        &title,
+        &ext,
+        format_label.as_deref(),
+        raw_template,
+    );
 
     // SEC-7: Block path traversal and reserved device names in the filename template.
     if template.contains("..")
@@ -809,7 +1035,7 @@ pub async fn start_download(
         file_path: initial_file_path.clone(),
         status: DownloadStatus::Queued,
         percent: 0.0,
-        format: format_label.unwrap_or_else(|| format_id.clone()),
+        format: format_label.clone().unwrap_or_else(|| format_id.clone()),
         format_id: format_id.clone(),
         date_added: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -846,6 +1072,7 @@ pub async fn start_download(
             file_path: initial_file_path.clone(),
             downloaded_bytes: None,
             total_bytes: None,
+            format: None,
         },
     );
 
@@ -861,7 +1088,7 @@ pub async fn start_download(
 
     let download_dir_clone = download_dir.clone();
     let url_clone = crate::metadata::sanitize_media_url_for_metadata(&url);
-    let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&url_clone);
+    let (auth_cookie_args, staged_cookie_path, cookie_site) = crate::auth::get_ephemeral_cookie_args(&url_clone, &task_id);
     let has_auth_cookies = !auth_cookie_args.is_empty();
     let cookies_clone = cookies_from_browser.clone();
     let allow_insecure_ssl_clone = allow_insecure_ssl;
@@ -928,6 +1155,7 @@ pub async fn start_download(
         // whether by completion, error, or cancellation.
         let _permit = _permit;
         let active_cookies = cookies_clone;
+        let is_trimmed = download_sections.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
 
         let mut attempt = 0;
         while attempt < 3 {
@@ -935,19 +1163,6 @@ pub async fn start_download(
             let download_start_time = std::time::Instant::now();
             let mut cmd = Command::new(&yt_dlp_path);
             let progress_template = "DEVIZEE_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|vcodec:%(info.vcodec)s|acodec:%(info.acodec)s|format:%(info.format_id)s|ext:%(info.ext)s";
-
-            let merger_postproc_args = if ext == "mp4" {
-                // NLE / VIDEO EDITOR COMPATIBILITY (Adobe Premiere Pro, DaVinci Resolve, Final Cut):
-                // Enforce AAC audio encoding (192 kbps) during MP4 merge.
-                // Premiere Pro strictly rejects Opus audio in MP4 ("unsupported compression type").
-                // Transcoding audio takes < 1 second and guarantees 100% universal timeline playback.
-                Some("Merger:-c:a aac -b:a 192k -movflags +faststart")
-            } else if ext == "mov" || ext == "m4a" {
-                Some("Merger:-movflags +faststart")
-            } else {
-                // Open web formats (WebM, MKV) do not require transcoding; native stream-copy muxing takes <1 second
-                None
-            };
 
             let download_progress_template = format!("download:{}", progress_template);
             cmd.env("PYTHONIOENCODING", "utf-8");
@@ -1001,8 +1216,16 @@ pub async fn start_download(
                 "jpg",
             ]);
 
-            if let Some(postproc) = merger_postproc_args {
-                cmd.args(["--postprocessor-args", postproc]);
+            // Step 5: Faststart — configure one --ppa flag per postprocessor (Merger, VideoRemuxer, VideoConvertor)
+            // to place the moov atom before mdat for instant, seamless playback & seeking in MP4.
+            if ext == "mp4" {
+                cmd.args(["--ppa", "Merger:-c:a aac -b:a 192k -movflags +faststart"]);
+                cmd.args(["--ppa", "VideoRemuxer:-movflags +faststart"]);
+                cmd.args(["--ppa", "VideoConvertor:-movflags +faststart"]);
+            } else if ext == "mov" || ext == "m4a" {
+                cmd.args(["--ppa", "Merger:-movflags +faststart"]);
+                cmd.args(["--ppa", "VideoRemuxer:-movflags +faststart"]);
+                cmd.args(["--ppa", "VideoConvertor:-movflags +faststart"]);
             }
 
             if allow_insecure_ssl_clone == Some(true) {
@@ -1059,7 +1282,45 @@ pub async fn start_download(
                 "--embed-thumbnail",
             ]);
         } else {
-            let sanitized_fmt = if format_id.is_empty()
+            let is_trimmed = download_sections.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+            let sanitized_fmt = if is_trimmed {
+                // Trimmed Download Quality Preservation:
+                // Extract requested height from format_id or format_label to preserve 1080p/1440p/4K without low-res fallback
+                let target_height: Option<u64> = if let Some(idx) = format_id.find("height<=") {
+                    let after = &format_id[idx + "height<=".len()..];
+                    let num_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                    num_str.parse::<u64>().ok()
+                } else {
+                    let label_lower = format_label.as_deref().unwrap_or("").to_lowercase();
+                    let id_lower = format_id.to_lowercase();
+                    if label_lower.contains("4320") || label_lower.contains("8k") || id_lower.contains("4320") {
+                        Some(4320)
+                    } else if label_lower.contains("2160") || label_lower.contains("4k") || id_lower.contains("2160") {
+                        Some(2160)
+                    } else if label_lower.contains("1440") || label_lower.contains("2k") || id_lower.contains("1440") {
+                        Some(1440)
+                    } else if label_lower.contains("1080") || id_lower.contains("1080") {
+                        Some(1080)
+                    } else if label_lower.contains("720") || id_lower.contains("720") {
+                        Some(720)
+                    } else if label_lower.contains("480") || id_lower.contains("480") {
+                        Some(480)
+                    } else if label_lower.contains("360") || id_lower.contains("360") {
+                        Some(360)
+                    } else {
+                        None
+                    }
+                };
+
+                if let Some(h) = target_height {
+                    format!(
+                        "bestvideo[height<={}]+bestaudio/bestvideo[height<={}]+bestaudio[ext=m4a]/bestvideo+bestaudio",
+                        h, h
+                    )
+                } else {
+                    "bestvideo+bestaudio/bestvideo[ext=mp4]+bestaudio[ext=m4a]".to_string()
+                }
+            } else if format_id.is_empty()
                 || format_id == "best"
                 || format_id.contains('(')
                 || format_id.contains(' ')
@@ -1081,23 +1342,39 @@ pub async fn start_download(
             } else {
                 format_id.clone()
             };
+
             cmd.args([
                 "-f",
                 &sanitized_fmt,
-                "--merge-output-format",
-                &ext,
             ]);
-            if ext == "mp4" {
-                // UNIVERSAL NLE / VIDEO EDITOR STREAM SORT:
-                // Prioritize H.264 video (avc1) and AAC/M4A audio codec streams across all sites.
-                // Guarantees universal import in Adobe Premiere Pro, After Effects, DaVinci, and QuickTime.
-                cmd.args(["-S", "vcodec:h264,acodec:m4a,ext:mp4:m4a"]);
-            } else if ext == "webm" {
-                // NATIVE OPEN WEB STREAM SORT (WebM / VP9 / Opus):
-                // Prioritize native WebM container streams (VP9/AV1 video + Opus audio) with zero transcoding overhead.
-                cmd.args(["-S", "vcodec:vp9,acodec:opus,ext:webm:webm"]);
+
+            if is_trimmed {
+                if ext == "mp4" {
+                    cmd.args(["--recode-video", "mp4"]);
+                    // Step 2: Sort res first to preserve resolution; prefer VP9 over AV1 above 1080p
+                    cmd.args(["-S", "res,vcodec:h264>vp9>av01,acodec:m4a,ext:mp4:m4a"]);
+                } else {
+                    cmd.args(["--remux-video", &ext]);
+                    if ext == "webm" {
+                        cmd.args(["-S", "res,vcodec:vp9>av01,acodec:opus,ext:webm:webm"]);
+                    }
+                }
             } else {
-                cmd.args(["--remux-video", &ext]);
+                cmd.args([
+                    "--merge-output-format",
+                    &ext,
+                ]);
+                if ext == "mp4" {
+                    // Step 2: Sort res first so codec preference never forces lower-resolution streams.
+                    // Prefers H.264 at <=1080p for NLE compatibility while selecting VP9 over AV1 above 1080p.
+                    cmd.args(["-S", "res,vcodec:h264>vp9>av01,acodec:m4a,ext:mp4:m4a"]);
+                } else if ext == "webm" {
+                    // NATIVE OPEN WEB STREAM SORT (WebM / VP9 / Opus):
+                    // Prioritize native WebM container streams (VP9/AV1 video + Opus audio) with zero transcoding overhead.
+                    cmd.args(["-S", "res,vcodec:vp9>av01,acodec:opus,ext:webm:webm"]);
+                } else {
+                    cmd.args(["--remux-video", &ext]);
+                }
             }
         }
 
@@ -1108,16 +1385,25 @@ pub async fn start_download(
                     let p = std::path::PathBuf::from(trimmed);
                     if p.is_absolute() {
                         p
+                    } else if trimmed.starts_with("Downloads/") || trimmed.starts_with("Downloads\\") {
+                        let rel = trimmed
+                            .trim_start_matches("Downloads/")
+                            .trim_start_matches("Downloads\\");
+                        let home_downloads = app_clone
+                            .path()
+                            .download_dir()
+                            .unwrap_or_else(|_| PathBuf::from("."));
+                        home_downloads.join(rel)
                     } else {
                         download_dir.join(p)
                     }
                 } else if subtitles_in_subfolder.unwrap_or(true) {
-                    download_dir.join("subtitles")
+                    download_dir.join("Subtitles")
                 } else {
                     download_dir.clone()
                 }
             } else if subtitles_in_subfolder.unwrap_or(true) {
-                download_dir.join("subtitles")
+                download_dir.join("Subtitles")
             } else {
                 download_dir.clone()
             };
@@ -1328,6 +1614,7 @@ pub async fn start_download(
                         file_path: None,
                         downloaded_bytes: None,
                         total_bytes: None,
+                        format: None,
                     },
                 );
                 if let Some(state) = app_clone.try_state::<AppState>() {
@@ -1369,6 +1656,7 @@ pub async fn start_download(
                 file_path: None,
                 downloaded_bytes: None,
                 total_bytes: None,
+                format: None,
             },
         );
 
@@ -1463,6 +1751,7 @@ pub async fn start_download(
                             file_path: None,
                             downloaded_bytes: None,
                             total_bytes: None,
+                            format: None,
                         },
                     );
 
@@ -1519,6 +1808,7 @@ pub async fn start_download(
                                 if line.contains("Postprocessing")
                                     || line.contains("ExtractAudio")
                                     || line.contains("Merger")
+                                    || line.contains("Slicing section")
                                 {
                                     is_postprocessing_stderr
                                         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1585,6 +1875,8 @@ pub async fn start_download(
                     || line.contains("Postprocessing")
                     || line.contains("[ExtractAudio]")
                     || line.contains("[Merger]")
+                    || line.contains("Slicing section")
+                    || line.contains("[VideoConvertor]")
                 {
                     is_postprocessing_stdout.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
@@ -1605,10 +1897,18 @@ pub async fn start_download(
                 if line.contains("Destination:") {
                     let is_aux_file = line.ends_with(".vtt")
                         || line.ends_with(".srt")
+                        || line.ends_with(".sub")
+                        || line.ends_with(".ass")
+                        || line.ends_with(".ttml")
+                        || line.ends_with(".sbv")
                         || line.ends_with(".lrc")
                         || line.ends_with(".jpg")
                         || line.ends_with(".webp")
-                        || line.ends_with(".png");
+                        || line.ends_with(".png")
+                        || line.contains("/Subtitles/")
+                        || line.contains("\\Subtitles\\")
+                        || line.contains("/subtitles/")
+                        || line.contains("\\subtitles\\");
                     if !is_aux_file {
                         destination_count += 1;
                     }
@@ -1782,6 +2082,7 @@ pub async fn start_download(
                                     file_path: None,
                                     downloaded_bytes,
                                     total_bytes,
+                                    format: None,
                                 },
                             );
                         }
@@ -1808,6 +2109,46 @@ pub async fn start_download(
                             last_db_write = now;
                             last_db_status = Some(status.clone());
                         }
+                    }
+                } else if is_trimmed && (line.contains("Merging formats into") || line.contains("Slicing section") || line.contains("[VideoConvertor]")) {
+                    is_postprocessing_stdout.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if let Some(idx) = line.find("Merging formats into") {
+                        let fp = line[idx + "Merging formats into".len()..]
+                            .trim()
+                            .trim_matches('"')
+                            .to_string();
+                        if !fp.is_empty() {
+                            final_file_path = Some(fp);
+                        }
+                    }
+
+                    let _ = app_clone.emit(
+                        "download-progress",
+                        DownloadProgressPayload {
+                            task_id: task_id_clone.clone(),
+                            percent: 99.5,
+                            speed: "Trimming clip...".to_string(),
+                            eta: "--".to_string(),
+                            status: DownloadStatus::Trimming,
+                            error_code: None,
+                            error: None,
+                            file_path: final_file_path.clone(),
+                            downloaded_bytes: None,
+                            total_bytes: None,
+                            format: None,
+                        },
+                    );
+                    if let Some(state) = app_clone.try_state::<AppState>() {
+                        let conn = state.db_conn.lock().unwrap();
+                        let _ = db::update_download_status(
+                            &conn,
+                            &task_id_clone,
+                            &DownloadStatus::Trimming,
+                            99.5,
+                            final_file_path.as_deref(),
+                            None,
+                            None,
+                        );
                     }
                 } else if line.contains("Merging formats into") {
                     is_postprocessing_stdout.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1836,6 +2177,7 @@ pub async fn start_download(
                             file_path: final_file_path.clone(),
                             downloaded_bytes: None,
                             total_bytes: None,
+                            format: None,
                         },
                     );
                     if let Some(state) = app_clone.try_state::<AppState>() {
@@ -1877,12 +2219,20 @@ pub async fn start_download(
                     if p.is_absolute() {
                         let is_aux = trimmed.ends_with(".vtt")
                             || trimmed.ends_with(".srt")
+                            || trimmed.ends_with(".sub")
+                            || trimmed.ends_with(".ass")
+                            || trimmed.ends_with(".ttml")
+                            || trimmed.ends_with(".sbv")
                             || trimmed.ends_with(".lrc")
                             || trimmed.ends_with(".jpg")
                             || trimmed.ends_with(".webp")
                             || trimmed.ends_with(".png")
                             || trimmed.ends_with(".part")
-                            || trimmed.ends_with(".ytdl");
+                            || trimmed.ends_with(".ytdl")
+                            || trimmed.contains("/Subtitles/")
+                            || trimmed.contains("\\Subtitles\\")
+                            || trimmed.contains("/subtitles/")
+                            || trimmed.contains("\\subtitles\\");
                         if !is_aux {
                             final_file_path = Some(trimmed.to_string());
                         }
@@ -2036,6 +2386,18 @@ pub async fn start_download(
                 }
             }
 
+            // Step 3: Probe actual downloaded file to extract true resolution and codec
+            let true_format = if let Some(ref fp) = final_file_path {
+                let p = std::path::Path::new(fp);
+                if p.exists() {
+                    probe_file_format(&app_clone, p, is_audio_only, download_sections.as_deref())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
             let _ = app_clone.emit(
                 "download-progress",
                 DownloadProgressPayload {
@@ -2049,6 +2411,7 @@ pub async fn start_download(
                     file_path: final_file_path.clone(),
                     downloaded_bytes: None,
                     total_bytes: None,
+                    format: true_format.clone(),
                 },
             );
             if let Some(state) = app_clone.try_state::<AppState>() {
@@ -2062,6 +2425,9 @@ pub async fn start_download(
                     None,
                     None,
                 );
+                if let Some(ref tf) = true_format {
+                    let _ = db::update_download_format(&conn, &task_id_clone, tf);
+                }
             }
             if job_temp_dir_for_thread.exists() {
                 let _ = std::fs::remove_dir_all(&job_temp_dir_for_thread);
@@ -2090,6 +2456,7 @@ pub async fn start_download(
                         file_path: None,
                         downloaded_bytes: None,
                         total_bytes: None,
+                        format: None,
                     },
                 );
                 continue;
@@ -2137,6 +2504,7 @@ pub async fn start_download(
                         file_path: None,
                         downloaded_bytes: None,
                         total_bytes: None,
+                        format: None,
                     },
                 );
                 continue;
@@ -2192,6 +2560,7 @@ pub async fn start_download(
                     file_path: None,
                     downloaded_bytes: None,
                     total_bytes: None,
+                    format: None,
                 },
             );
             if let Some(state) = app_clone.try_state::<AppState>() {
@@ -2221,6 +2590,11 @@ pub async fn start_download(
         };
         if !is_interrupted && job_temp_dir_for_thread.exists() {
             let _ = std::fs::remove_dir_all(&job_temp_dir_for_thread);
+        }
+
+        // Ephemeral cookie vault write-back & deletion
+        if let (Some(staged), Some(site)) = (staged_cookie_path.as_ref(), cookie_site.as_ref()) {
+            crate::auth::sync_vault_cookie_file_back(site, staged);
         }
 
         // Checkpoint SQLite WAL log to keep WAL file size bounded
@@ -2293,6 +2667,7 @@ pub async fn pause_download(
             file_path: existing_file_path,
             downloaded_bytes: None,
             total_bytes: None,
+            format: None,
         },
     );
 
@@ -2373,6 +2748,7 @@ pub async fn cancel_download(
             file_path: None,
             downloaded_bytes: None,
             total_bytes: None,
+            format: None,
         },
     );
 

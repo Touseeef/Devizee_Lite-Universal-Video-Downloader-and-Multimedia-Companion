@@ -1,5 +1,5 @@
 // src/components/media/MultimediaTab.tsx
-import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
     ArrowLeftRight,
     ArrowUp,
@@ -35,6 +35,7 @@ import {
     Volume2,
     VolumeX,
     X,
+    Loader2,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { DownloadRecord, NowPlaying } from "../../types";
@@ -43,6 +44,7 @@ import { formatFileSize } from "../../lib/format";
 import { formatDisplayBadge } from "../../lib/formatClassify";
 import { routeAudioDevice, attachEqualizerToMedia, ensureAudioContext } from "../../lib/audioContext";
 import { WaveformVisualizer } from "../common/WaveformVisualizer";
+import { PlayerScrubber } from "./PlayerScrubber";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -59,6 +61,156 @@ function extractYtId(url: string, id: string): string | null {
     if (firstPart && /^[\w-]{11}$/.test(firstPart)) return firstPart;
     return null;
 }
+
+// Memoized Hero Queue List to eliminate re-renders on playback ticks
+const MemoizedQueueList = React.memo(function MemoizedQueueList({
+    queue,
+    activeItemId,
+    isFullWidthVideo,
+    isVideoFormat,
+    getItemThumbnail,
+    formatDisplayBadge,
+    onPlayItem,
+    onDismissItem,
+}: {
+    queue: DownloadRecord[];
+    activeItemId?: string;
+    isFullWidthVideo: boolean;
+    isVideoFormat: (fmt: string) => boolean;
+    getItemThumbnail: (item?: DownloadRecord | null, quality?: "mqdefault" | "hqdefault") => string | null;
+    formatDisplayBadge: (fmt: string) => string;
+    onPlayItem: (item: DownloadRecord) => void;
+    onDismissItem: (id: string, e: React.MouseEvent) => void;
+}) {
+    if (queue.length === 0) {
+        return (
+            <div className="py-6 text-center text-[11px] text-tertiary">
+                Queue is empty
+            </div>
+        );
+    }
+
+    return (
+        <div className={`${isFullWidthVideo ? "max-h-48" : "max-h-36"} overflow-y-auto space-y-1.5 pr-1`}>
+            {queue.map((item) => {
+                const thumb = getItemThumbnail(item);
+                const isVid = isVideoFormat(item.format);
+                const isCurrentItem = activeItemId === item.id;
+                return (
+                    <div
+                        key={item.id}
+                        onClick={() => onPlayItem(item)}
+                        className={`flex items-center justify-between p-1.5 rounded-lg transition-colors cursor-pointer group ${
+                            isCurrentItem ? "bg-accent/15 border border-accent/40 shadow-2xs" : "bg-surface-2 hover:bg-surface-3"
+                        }`}
+                    >
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <div className="w-8 h-8 rounded-md bg-surface-1 overflow-hidden shrink-0 flex items-center justify-center border border-border-subtle/40">
+                                {thumb ? (
+                                    <img src={thumb} alt="" className="w-full h-full object-cover" />
+                                ) : isVid ? (
+                                    <Film size={12} className="text-secondary" />
+                                ) : (
+                                    <Music size={12} className="text-accent" />
+                                )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <p className={`text-caption font-semibold truncate leading-tight ${isCurrentItem ? "text-accent font-bold" : "text-primary"}`}>
+                                    {item.title}
+                                </p>
+                                <span className="text-[10px] font-mono text-tertiary">
+                                    {formatDisplayBadge(item.format)}
+                                </span>
+                            </div>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={(e) => onDismissItem(item.id, e)}
+                            className="w-6 h-6 flex items-center justify-center text-tertiary hover:text-status-danger rounded transition-colors ml-1 cursor-pointer shrink-0"
+                            title="Remove from queue"
+                        >
+                            <X size={12} />
+                        </button>
+                    </div>
+                );
+            })}
+        </div>
+    );
+});
+
+// Memoized Fullscreen Queue Drawer List
+const MemoizedFullscreenQueue = React.memo(function MemoizedFullscreenQueue({
+    queue,
+    activeItemId,
+    isVideoFormat,
+    getItemThumbnail,
+    formatDisplayBadge,
+    onPlayItem,
+}: {
+    queue: DownloadRecord[];
+    activeItemId?: string;
+    isVideoFormat: (fmt: string) => boolean;
+    getItemThumbnail: (item?: DownloadRecord | null, quality?: "mqdefault" | "hqdefault") => string | null;
+    formatDisplayBadge: (fmt: string) => string;
+    onPlayItem: (item: DownloadRecord) => void;
+}) {
+    if (queue.length === 0) {
+        return <div className="py-12 text-center text-white/50 text-caption">No videos in queue</div>;
+    }
+
+    return (
+        <div className="flex-1 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+            {queue.map((qItem) => {
+                const thumb = getItemThumbnail(qItem);
+                const isActivelyPlaying = activeItemId === qItem.id;
+                return (
+                    <div
+                        key={qItem.id}
+                        onClick={() => onPlayItem(qItem)}
+                        className={`flex items-center gap-2.5 p-2 rounded-lg transition-all border cursor-pointer group/item ${
+                            isActivelyPlaying
+                                ? "bg-accent/25 hover:bg-accent/30 border-accent ring-1 ring-accent shadow-sm"
+                                : "bg-white/5 hover:bg-white/15 border-white/10"
+                        }`}
+                    >
+                        <div className="w-16 aspect-video rounded bg-black/80 overflow-hidden shrink-0 relative flex items-center justify-center">
+                            {thumb ? (
+                                <img src={thumb} alt="" className="w-full h-full object-cover" />
+                            ) : isVideoFormat(qItem.format) ? (
+                                <Film size={16} className={isActivelyPlaying ? "text-accent" : "text-white/40"} />
+                            ) : (
+                                <Music size={16} className={isActivelyPlaying ? "text-accent" : "text-white/40"} />
+                            )}
+                            {isActivelyPlaying && (
+                                <div className="absolute inset-0 bg-accent/20 flex items-center justify-center">
+                                    <Play size={12} fill="currentColor" className="text-white" />
+                                </div>
+                            )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                                <p className={`text-caption font-semibold truncate transition-colors ${
+                                    isActivelyPlaying ? "text-accent font-bold" : "text-white group-hover/item:text-accent"
+                                }`}>
+                                    {qItem.title}
+                                </p>
+                                {isActivelyPlaying && (
+                                    <span className="text-[9px] font-bold text-accent px-1.5 py-0.5 rounded bg-accent/20 shrink-0">
+                                        Playing
+                                    </span>
+                                )}
+                            </div>
+                            <span className="text-[10px] font-mono text-white/50">
+                                {formatDisplayBadge(qItem.format)}
+                            </span>
+                        </div>
+                    </div>
+                );
+            })}
+        </div>
+    );
+});
 
 export function MultimediaTab({
     t: _t,
@@ -156,10 +308,6 @@ export function MultimediaTab({
     // In-App Player State
     const [activePlayingItem, setActivePlayingItem] = useState<DownloadRecord | null>(null);
     const [isPlaying, setIsPlaying] = useState(false);
-    const [currentTime, setCurrentTime] = useState(0);
-    const [duration, setDuration] = useState(0);
-    const [isScrubbing, setIsScrubbing] = useState(false);
-    const [scrubValue, setScrubValue] = useState(0);
     const [isShuffle, setIsShuffle] = useState(false);
     const [repeatMode, setRepeatMode] = useState<"off" | "all" | "one">("off");
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -167,6 +315,20 @@ export function MultimediaTab({
     const [customSubtitleUrl, setCustomSubtitleUrl] = useState<string | null>(null);
     const [customSubtitleName, setCustomSubtitleName] = useState<string | null>(null);
     const [showSubtitleMenu, setShowSubtitleMenu] = useState<boolean>(false);
+
+    // Buffering & slow seek states
+    const [showBufferingSpinner, setShowBufferingSpinner] = useState(false);
+    const [showSlowSeekHint, setShowSlowSeekHint] = useState(false);
+    const seekingStateRef = useRef(false);
+    const bufferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const slowSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Coalesced keyboard seek ref & timer
+    const keyboardSeekTargetRef = useRef<number | null>(null);
+    const keyboardSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Click vs double-click debounce ref for video play/pause vs fullscreen
+    const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const handleClearSubtitles = () => {
         if (customSubtitleUrl) {
@@ -203,8 +365,25 @@ export function MultimediaTab({
 
     // Queue dismissals state
     const [dismissedQueueIds, setDismissedQueueIds] = useState<Set<string>>(new Set());
-    const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+    // Persist playback speed
+    const [playbackSpeed, setPlaybackSpeed] = useState<number>(() => {
+        try {
+            const saved = localStorage.getItem("devizee_media_speed");
+            if (saved) {
+                const num = parseFloat(saved);
+                if (Number.isFinite(num) && num > 0) return num;
+            }
+        } catch { }
+        return 1;
+    });
     const [isFullWidthVideo, setIsFullWidthVideo] = useState<boolean>(false);
+
+    const updatePlaybackSpeed = (speed: number) => {
+        setPlaybackSpeed(speed);
+        try {
+            localStorage.setItem("devizee_media_speed", speed.toString());
+        } catch { }
+    };
 
     useEffect(() => {
         if (videoRef.current) videoRef.current.playbackRate = playbackSpeed;
@@ -557,7 +736,8 @@ export function MultimediaTab({
     };
 
 
-    // Keyboard Shortcuts for Multimedia Hub (Space, Arrows, M, F, Esc)
+    // Keyboard Shortcuts for Multimedia Hub:
+    // Space/K (play/pause), Left/Right 5s, J/L 10s, Up/Down volume, F, M, T (theatre), Comma/Period frame step when paused
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             const tag = (e.target as HTMLElement)?.tagName;
@@ -570,19 +750,35 @@ export function MultimediaTab({
             const element = isVid ? videoRef.current : audioRef.current;
             if (!element) return;
 
-            if (e.code === "Space") {
+            if (e.code === "Space" || e.code === "KeyK") {
                 e.preventDefault();
                 togglePlayPause();
             } else if (e.code === "ArrowLeft") {
                 e.preventDefault();
-                const delta = (e.shiftKey || e.ctrlKey) ? 60 : 10;
-                const nextTime = Math.max(0, element.currentTime - delta);
-                handleSeek(nextTime);
+                const delta = (e.shiftKey || e.ctrlKey) ? -60 : -5;
+                handleCoalescedKeyboardSeek(delta);
             } else if (e.code === "ArrowRight") {
                 e.preventDefault();
-                const delta = (e.shiftKey || e.ctrlKey) ? 60 : 10;
-                const nextTime = Math.min(element.duration || 86400, element.currentTime + delta);
-                handleSeek(nextTime);
+                const delta = (e.shiftKey || e.ctrlKey) ? 60 : 5;
+                handleCoalescedKeyboardSeek(delta);
+            } else if (e.code === "KeyJ") {
+                e.preventDefault();
+                handleCoalescedKeyboardSeek(-10);
+            } else if (e.code === "KeyL") {
+                e.preventDefault();
+                handleCoalescedKeyboardSeek(10);
+            } else if (e.code === "Comma") {
+                // Frame step back when paused
+                if (!isPlaying) {
+                    e.preventDefault();
+                    handleFrameStep(-1);
+                }
+            } else if (e.code === "Period") {
+                // Frame step forward when paused
+                if (!isPlaying) {
+                    e.preventDefault();
+                    handleFrameStep(1);
+                }
             } else if (e.code === "ArrowUp") {
                 e.preventDefault();
                 handleVolumeChange(Math.min(1, volume + 0.05));
@@ -592,6 +788,9 @@ export function MultimediaTab({
             } else if (e.code === "KeyM") {
                 e.preventDefault();
                 toggleMute();
+            } else if (e.code === "KeyT" && isVid) {
+                e.preventDefault();
+                setIsFullWidthVideo((prev) => !prev);
             } else if (e.code === "KeyF" && isVid) {
                 e.preventDefault();
                 toggleFullscreen();
@@ -663,12 +862,26 @@ export function MultimediaTab({
         const requestId = ++playRequestIdRef.current;
 
         setVideoError(null);
+        setActivePlayingItem(item);
+        activePlayingItemRef.current = item;
         stopGlobalAudioPlayback?.();
 
-        setActivePlayingItem(item);
-        setIsPlaying(true);
-        setCurrentTime(0);
-        setDuration(0);
+        // Resume position helpers
+        const getResumePosition = (idOrPath: string): number => {
+            try {
+                const saved = localStorage.getItem("devizee_media_positions");
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    return parsed[idOrPath] || 0;
+                }
+            } catch { }
+            return 0;
+        };
+
+        const key = item.id || item.file_path;
+        const initialSeek = getResumePosition(key);
+
+        clearBufferingState();
 
         const src = safeConvertFileSrc(item.file_path);
         const isVid = isVideoFormat(item.format);
@@ -703,8 +916,14 @@ export function MultimediaTab({
             }
             attachEqualizerToMedia(el);
             el.src = src;
+            el.playbackRate = playbackSpeed;
             el.volume = isMuted ? 0 : volume;
             routeAudioDevice(selectedAudioDevice || "default", el);
+
+            if (initialSeek > 0) {
+                el.currentTime = initialSeek;
+            }
+
             el.play()
                 .then(() => {
                     if (requestId !== playRequestIdRef.current) return;
@@ -727,8 +946,14 @@ export function MultimediaTab({
             }
             attachEqualizerToMedia(el);       // idempotent — runs once
             el.src = src;
+            el.playbackRate = playbackSpeed;
             el.volume = isMuted ? 0 : volume;
             routeAudioDevice(selectedAudioDevice || "default", el);
+
+            if (initialSeek > 0) {
+                el.currentTime = initialSeek;
+            }
+
             el.play()
                 .then(() => {
                     if (requestId !== playRequestIdRef.current) return;
@@ -812,22 +1037,98 @@ export function MultimediaTab({
         }
     };
 
+    const isHighResVideo = useCallback((item: DownloadRecord | null) => {
+        if (!item || !isVideoFormat(item.format)) return false;
+        const fmt = (item.format || "").toLowerCase();
+        return (
+            fmt.includes("1440") ||
+            fmt.includes("2k") ||
+            fmt.includes("2160") ||
+            fmt.includes("4k") ||
+            fmt.includes("4320") ||
+            fmt.includes("8k")
+        );
+    }, [isVideoFormat]);
+
+    // Clear buffering and slow seek hints
+    const clearBufferingState = useCallback(() => {
+        seekingStateRef.current = false;
+        if (bufferTimerRef.current) {
+            clearTimeout(bufferTimerRef.current);
+            bufferTimerRef.current = null;
+        }
+        if (slowSeekTimerRef.current) {
+            clearTimeout(slowSeekTimerRef.current);
+            slowSeekTimerRef.current = null;
+        }
+        setShowBufferingSpinner(false);
+        setShowSlowSeekHint(false);
+    }, []);
+
+    // Start seeking timers
+    const onStartSeekingOrWaiting = useCallback(() => {
+        seekingStateRef.current = true;
+        if (!bufferTimerRef.current) {
+            bufferTimerRef.current = setTimeout(() => {
+                if (seekingStateRef.current) {
+                    setShowBufferingSpinner(true);
+                }
+            }, 150);
+        }
+        if (isHighResVideo(activePlayingItem) && !slowSeekTimerRef.current) {
+            slowSeekTimerRef.current = setTimeout(() => {
+                if (seekingStateRef.current) {
+                    setShowSlowSeekHint(true);
+                }
+            }, 1500);
+        }
+    }, [activePlayingItem, isHighResVideo]);
+
     const handleSeek = (newTime: number) => {
         if (!activePlayingItem) return;
         const isVid = isVideoFormat(activePlayingItem.format);
         const element = isVid ? videoRef.current : audioRef.current;
         if (element) {
-            if (isVid && typeof (element as any).fastSeek === "function") {
-                try {
-                    (element as any).fastSeek(newTime);
-                } catch {
-                    element.currentTime = newTime;
-                }
-            } else {
-                element.currentTime = newTime;
-            }
-            setCurrentTime(newTime);
+            onStartSeekingOrWaiting();
+            element.currentTime = newTime;
         }
+    };
+
+    // Coalesce keyboard seeks with 100ms debounce
+    const handleCoalescedKeyboardSeek = (delta: number) => {
+        if (!activePlayingItem) return;
+        const isVid = isVideoFormat(activePlayingItem.format);
+        const element = isVid ? videoRef.current : audioRef.current;
+        if (!element) return;
+
+        const baseTime = keyboardSeekTargetRef.current !== null ? keyboardSeekTargetRef.current : element.currentTime;
+        const duration = element.duration || 86400;
+        const target = Math.max(0, Math.min(duration, baseTime + delta));
+        keyboardSeekTargetRef.current = target;
+
+        if (keyboardSeekTimerRef.current) {
+            clearTimeout(keyboardSeekTimerRef.current);
+        }
+
+        keyboardSeekTimerRef.current = setTimeout(() => {
+            const finalTarget = keyboardSeekTargetRef.current;
+            keyboardSeekTargetRef.current = null;
+            keyboardSeekTimerRef.current = null;
+            if (finalTarget !== null) {
+                handleSeek(finalTarget);
+            }
+        }, 100);
+    };
+
+    // Frame step when paused (1 frame @ 30fps = 1/30s)
+    const handleFrameStep = (direction: 1 | -1) => {
+        if (!activePlayingItem || isPlaying) return;
+        const isVid = isVideoFormat(activePlayingItem.format);
+        const element = isVid ? videoRef.current : audioRef.current;
+        if (!element) return;
+        const step = (1 / 30) * direction;
+        const duration = element.duration || 86400;
+        element.currentTime = Math.max(0, Math.min(duration, element.currentTime + step));
     };
 
     const handleNext = () => {
@@ -842,7 +1143,9 @@ export function MultimediaTab({
 
     const handlePrev = () => {
         if (!activePlayingItem || currentQueue.length === 0) return;
-        if (currentTime > 3) {
+        const element = isVideoFormat(activePlayingItem.format) ? videoRef.current : audioRef.current;
+        const curTime = element?.currentTime || 0;
+        if (curTime > 3) {
             if (videoRef.current) videoRef.current.currentTime = 0;
             if (audioRef.current) audioRef.current.currentTime = 0;
             return;
@@ -962,7 +1265,6 @@ export function MultimediaTab({
     };
 
     const activeItemIsVideo = activePlayingItem ? isVideoFormat(activePlayingItem.format) : false;
-    const displayScrubTime = isScrubbing ? scrubValue : currentTime;
 
     // Notify parent workspace when theater mode is active (media in full-width mode)
     useEffect(() => {
@@ -973,6 +1275,112 @@ export function MultimediaTab({
         };
     }, [activePlayingItem, isFullWidthVideo, onTheaterModeChange]);
 
+    // Media Session API registration (Windows media keys: play, pause, next, prev, seek)
+    useEffect(() => {
+        if (!("mediaSession" in navigator) || !activePlayingItem) return;
+
+        const thumb = getItemThumbnail(activePlayingItem, "hqdefault");
+        navigator.mediaSession.metadata = new MediaMetadata({
+            title: activePlayingItem.title,
+            artist: "Devizee Media Companion",
+            album: isVideoFormat(activePlayingItem.format) ? "Video Library" : "Audio Library",
+            artwork: thumb ? [{ src: thumb, sizes: "512x512", type: "image/jpeg" }] : [],
+        });
+
+        try {
+            navigator.mediaSession.setActionHandler("play", () => {
+                const isVid = isVideoFormat(activePlayingItem.format);
+                const el = isVid ? videoRef.current : audioRef.current;
+                el?.play().catch(() => { });
+                setIsPlaying(true);
+            });
+            navigator.mediaSession.setActionHandler("pause", () => {
+                const isVid = isVideoFormat(activePlayingItem.format);
+                const el = isVid ? videoRef.current : audioRef.current;
+                el?.pause();
+                setIsPlaying(false);
+            });
+            navigator.mediaSession.setActionHandler("previoustrack", () => {
+                handlePrev();
+            });
+            navigator.mediaSession.setActionHandler("nexttrack", () => {
+                handleNext();
+            });
+            navigator.mediaSession.setActionHandler("seekbackward", (details) => {
+                const skip = details.seekOffset || 10;
+                handleCoalescedKeyboardSeek(-skip);
+            });
+            navigator.mediaSession.setActionHandler("seekforward", (details) => {
+                const skip = details.seekOffset || 10;
+                handleCoalescedKeyboardSeek(skip);
+            });
+            navigator.mediaSession.setActionHandler("seekto", (details) => {
+                if (typeof details.seekTime === "number") {
+                    handleSeek(details.seekTime);
+                }
+            });
+        } catch { }
+
+        return () => {
+            try {
+                navigator.mediaSession.setActionHandler("play", null);
+                navigator.mediaSession.setActionHandler("pause", null);
+                navigator.mediaSession.setActionHandler("previoustrack", null);
+                navigator.mediaSession.setActionHandler("nexttrack", null);
+                navigator.mediaSession.setActionHandler("seekbackward", null);
+                navigator.mediaSession.setActionHandler("seekforward", null);
+                navigator.mediaSession.setActionHandler("seekto", null);
+            } catch { }
+        };
+    }, [activePlayingItem, handlePrev, handleNext]);
+
+    // Save resume position periodically and on unload
+    useEffect(() => {
+        if (!activePlayingItem) return;
+        const key = activePlayingItem.id || activePlayingItem.file_path;
+        if (!key) return;
+
+        const interval = setInterval(() => {
+            const el = isVideoFormat(activePlayingItem.format) ? videoRef.current : audioRef.current;
+            if (el && el.currentTime > 3) {
+                try {
+                    const saved = localStorage.getItem("devizee_media_positions");
+                    const map = saved ? JSON.parse(saved) : {};
+                    if (el.duration > 0 && el.currentTime < el.duration - 5) {
+                        map[key] = el.currentTime;
+                    } else {
+                        delete map[key];
+                    }
+                    localStorage.setItem("devizee_media_positions", JSON.stringify(map));
+                } catch { }
+            }
+        }, 3000);
+
+        return () => clearInterval(interval);
+    }, [activePlayingItem]);
+
+    // Handle single click vs double click on video
+    const handleVideoClick = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (clickTimerRef.current) {
+            clearTimeout(clickTimerRef.current);
+            clickTimerRef.current = null;
+        }
+        clickTimerRef.current = setTimeout(() => {
+            togglePlayPause();
+            clickTimerRef.current = null;
+        }, 220);
+    };
+
+    const handleVideoDoubleClick = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (clickTimerRef.current) {
+            clearTimeout(clickTimerRef.current);
+            clickTimerRef.current = null;
+        }
+        toggleFullscreen();
+    };
+
     return (
         <div className="max-w-5xl xl:max-w-6xl mx-auto space-y-6">
             {/* Hidden Single HTML Audio Element for Audio Playback */}
@@ -982,12 +1390,13 @@ export function MultimediaTab({
                 crossOrigin="anonymous"
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
-                onTimeUpdate={() => {
-                    if (audioRef.current && !isScrubbing) {
-                        setCurrentTime(audioRef.current.currentTime);
-                        setDuration(audioRef.current.duration || 0);
-                    }
-                }}
+                onSeeking={onStartSeekingOrWaiting}
+                onWaiting={onStartSeekingOrWaiting}
+                onSeeked={clearBufferingState}
+                onCanPlay={clearBufferingState}
+                onPlaying={clearBufferingState}
+                onAbort={clearBufferingState}
+                onEmptied={clearBufferingState}
                 onEnded={handleMediaEnded}
                 className="hidden"
             />
@@ -1029,26 +1438,30 @@ export function MultimediaTab({
                                 onPause={() => setIsPlaying(false)}
                                 onLoadedData={() => {
                                     if (videoRef.current) {
+                                        videoRef.current.playbackRate = playbackSpeed;
                                         videoRef.current.volume = isMuted ? 0 : volume;
                                         attachEqualizerToMedia(videoRef.current);
                                     }
                                 }}
                                 onError={() => {
+                                    clearBufferingState();
                                     if (activeItemIsVideo) {
                                         setVideoError("Playback failed or codec is not supported in built-in player.");
                                     }
                                 }}
-                                onTimeUpdate={() => {
-                                    if (videoRef.current && !isScrubbing && activeItemIsVideo) {
-                                        setCurrentTime(videoRef.current.currentTime);
-                                        setDuration(videoRef.current.duration || 0);
-                                    }
-                                }}
+                                onSeeking={onStartSeekingOrWaiting}
+                                onWaiting={onStartSeekingOrWaiting}
+                                onSeeked={clearBufferingState}
+                                onCanPlay={clearBufferingState}
+                                onPlaying={clearBufferingState}
+                                onAbort={clearBufferingState}
+                                onEmptied={clearBufferingState}
                                 onEnded={handleMediaEnded}
                                 className={`w-full h-full ${isIdle && isPlaying ? "cursor-none" : "cursor-pointer"} transition-all duration-200 ${
                                     !activeItemIsVideo ? "hidden" : "object-contain"
                                 }`}
-                                onClick={togglePlayPause}
+                                onClick={handleVideoClick}
+                                onDoubleClick={handleVideoDoubleClick}
                             >
                                 {customSubtitleUrl && (
                                     <track
@@ -1060,6 +1473,41 @@ export function MultimediaTab({
                                     />
                                 )}
                             </video>
+
+                            {/* 150ms Buffering Spinner */}
+                            {showBufferingSpinner && !videoError && (
+                                <div className="absolute inset-0 z-20 pointer-events-none flex items-center justify-center">
+                                    <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center border border-white/10 shadow-lg">
+                                        <Loader2 size={24} className="text-accent animate-spin" />
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* 1.5s Slow-Seek Notification Banner on >1080p Media */}
+                            {showSlowSeekHint && activePlayingItem && (
+                                <div className="absolute top-4 left-1/2 -translate-x-1/2 z-35 max-w-[90%] bg-surface-1/95 backdrop-blur-md border border-border-subtle rounded-xl px-3.5 py-2 shadow-2xl flex items-center gap-3 animate-in fade-in zoom-in-95">
+                                    <div className="min-w-0">
+                                        <p className="text-[12px] font-semibold text-primary">
+                                            Seeking high-resolution video is taking longer than usual
+                                        </p>
+                                        <p className="text-[10px] text-tertiary">
+                                            High bitrate VP9/AV1 4K playback is smoothest in external players
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openFile(activePlayingItem?.file_path);
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-accent hover:bg-accent-hover text-white text-caption font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-xs"
+                                        title="Open file in system default player"
+                                    >
+                                        <ExternalLink size={12} />
+                                        <span>Open in default player</span>
+                                    </button>
+                                </div>
+                            )}
 
                             {!activeItemIsVideo && (
                                 getItemThumbnail(activePlayingItem, "hqdefault") ? (
@@ -1118,7 +1566,7 @@ export function MultimediaTab({
                             {!isPlaying && !videoError && (
                                 <button
                                     type="button"
-                                    onClick={togglePlayPause}
+                                    onClick={handleVideoClick}
                                     className="absolute inset-0 bg-black/40 flex items-center justify-center transition-colors cursor-pointer"
                                     title="Play"
                                 >
@@ -1290,59 +1738,14 @@ export function MultimediaTab({
                                             <X size={15} />
                                         </button>
                                     </div>
-                                    <div className="flex-1 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
-                                        {upcomingQueue.length === 0 ? (
-                                            <div className="py-12 text-center text-white/50 text-caption">No videos in queue</div>
-                                        ) : (
-                                            upcomingQueue.map((qItem) => {
-                                                const thumb = getItemThumbnail(qItem);
-                                                const isActivelyPlaying = activePlayingItem?.id === qItem.id;
-                                                return (
-                                                    <div
-                                                        key={qItem.id}
-                                                        onClick={() => playMediaItem(qItem)}
-                                                        className={`flex items-center gap-2.5 p-2 rounded-lg transition-all border cursor-pointer group/item ${
-                                                            isActivelyPlaying
-                                                                ? "bg-accent/25 hover:bg-accent/30 border-accent ring-1 ring-accent shadow-sm"
-                                                                : "bg-white/5 hover:bg-white/15 border-white/10"
-                                                        }`}
-                                                    >
-                                                        <div className="w-16 aspect-video rounded bg-black/80 overflow-hidden shrink-0 relative flex items-center justify-center">
-                                                            {thumb ? (
-                                                                <img src={thumb} alt="" className="w-full h-full object-cover" />
-                                                            ) : isVideoFormat(qItem.format) ? (
-                                                                <Film size={16} className={isActivelyPlaying ? "text-accent" : "text-white/40"} />
-                                                            ) : (
-                                                                <Music size={16} className={isActivelyPlaying ? "text-accent" : "text-white/40"} />
-                                                            )}
-                                                            {isActivelyPlaying && (
-                                                                <div className="absolute inset-0 bg-accent/20 flex items-center justify-center">
-                                                                    <Play size={12} fill="currentColor" className="text-white" />
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                        <div className="min-w-0 flex-1">
-                                                            <div className="flex items-center justify-between gap-1">
-                                                                <p className={`text-caption font-semibold truncate transition-colors ${
-                                                                    isActivelyPlaying ? "text-accent font-bold" : "text-white group-hover/item:text-accent"
-                                                                }`}>
-                                                                    {qItem.title}
-                                                                </p>
-                                                                {isActivelyPlaying && (
-                                                                    <span className="text-[9px] font-bold text-accent px-1.5 py-0.5 rounded bg-accent/20 shrink-0">
-                                                                        Playing
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            <span className="text-[10px] font-mono text-white/50">
-                                                                {formatDisplayBadge(qItem.format)}
-                                                            </span>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })
-                                        )}
-                                    </div>
+                                    <MemoizedFullscreenQueue
+                                        queue={upcomingQueue}
+                                        activeItemId={activePlayingItem?.id}
+                                        isVideoFormat={isVideoFormat}
+                                        getItemThumbnail={getItemThumbnail}
+                                        formatDisplayBadge={formatDisplayBadge}
+                                        onPlayItem={playMediaItem}
+                                    />
                                 </div>
                             )}
 
@@ -1352,33 +1755,13 @@ export function MultimediaTab({
                                     isIdle && isPlaying ? "opacity-0 pointer-events-none" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
                                 }`}>
                                     {/* Fullscreen Scrubber */}
-                                    <div className="flex items-center gap-3 w-full">
-                                        <span className="text-[11px] font-mono text-white/70 w-12 text-left">
-                                            {formatSeconds(displayScrubTime)}
-                                        </span>
-                                        <input
-                                            type="range"
-                                            min="0"
-                                            max={duration || 100}
-                                            step="0.5"
-                                            value={displayScrubTime}
-                                            onPointerDown={() => {
-                                                setIsScrubbing(true);
-                                                setScrubValue(currentTime);
-                                            }}
-                                            onChange={(e) => {
-                                                setScrubValue(parseFloat(e.target.value));
-                                            }}
-                                            onPointerUp={(e) => {
-                                                setIsScrubbing(false);
-                                                handleSeek(parseFloat((e.target as HTMLInputElement).value));
-                                            }}
-                                            className="flex-1 h-1.5 rounded-full cursor-pointer accent-accent bg-white/20 transition-all hover:h-2"
-                                        />
-                                        <span className="text-[11px] font-mono text-white/70 w-12 text-right">
-                                            {formatSeconds(duration || 0)}
-                                        </span>
-                                    </div>
+                                    <PlayerScrubber
+                                        mediaRef={activeItemIsVideo ? videoRef : audioRef}
+                                        isPlaying={isPlaying}
+                                        formatSeconds={formatSeconds}
+                                        onCommitSeek={handleSeek}
+                                        variant="fullscreen"
+                                    />
 
                                     {/* Fullscreen Controls Row */}
                                     <div className="flex items-center justify-between gap-3">
@@ -1394,7 +1777,10 @@ export function MultimediaTab({
                                             </button>
                                             <button
                                                 type="button"
-                                                onClick={() => handleSeek(Math.max(0, currentTime - 10))}
+                                                onClick={() => {
+                                                    const el = activeItemIsVideo ? videoRef.current : audioRef.current;
+                                                    handleSeek(Math.max(0, (el?.currentTime || 0) - 10));
+                                                }}
                                                 className="p-1.5 text-white/80 hover:text-white hover:bg-white/15 rounded-lg transition-colors cursor-pointer flex items-center justify-center"
                                                 title="Skip Back 10s"
                                             >
@@ -1410,7 +1796,10 @@ export function MultimediaTab({
                                             </button>
                                             <button
                                                 type="button"
-                                                onClick={() => handleSeek(Math.min(duration || Infinity, currentTime + 10))}
+                                                onClick={() => {
+                                                    const el = activeItemIsVideo ? videoRef.current : audioRef.current;
+                                                    handleSeek(Math.min(el?.duration || Infinity, (el?.currentTime || 0) + 10));
+                                                }}
                                                 className="p-1.5 text-white/80 hover:text-white hover:bg-white/15 rounded-lg transition-colors cursor-pointer flex items-center justify-center"
                                                 title="Skip Forward 10s"
                                             >
@@ -1429,7 +1818,7 @@ export function MultimediaTab({
                                                 onClick={() => {
                                                     const speeds = [1, 1.25, 1.5, 2, 0.75];
                                                     const nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.length;
-                                                    setPlaybackSpeed(speeds[nextIdx]);
+                                                    updatePlaybackSpeed(speeds[nextIdx]);
                                                 }}
                                                 className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-mono font-bold transition-colors cursor-pointer"
                                                 title="Change Playback Speed"
@@ -1545,31 +1934,13 @@ export function MultimediaTab({
                                 /* THEATER MODE LAYOUT: Scrubber on Top, 3-Column Controls Below (Speed Left, Centered Playback, Volume Right) */
                                 <div className="space-y-2 pt-1">
                                     {/* 1. Scrubber & Time (Top) */}
-                                    <div className="space-y-1">
-                                        <div className="flex items-center justify-between text-[11px] font-mono text-tertiary">
-                                            <span>{formatSeconds(displayScrubTime)}</span>
-                                            <span>{formatSeconds(duration || 0)}</span>
-                                        </div>
-                                        <input
-                                            type="range"
-                                            min="0"
-                                            max={duration || 100}
-                                            step="0.5"
-                                            value={displayScrubTime}
-                                            onPointerDown={() => {
-                                                setIsScrubbing(true);
-                                                setScrubValue(currentTime);
-                                            }}
-                                            onChange={(e) => {
-                                                setScrubValue(parseFloat(e.target.value));
-                                            }}
-                                            onPointerUp={(e) => {
-                                                setIsScrubbing(false);
-                                                handleSeek(parseFloat((e.target as HTMLInputElement).value));
-                                            }}
-                                            className="w-full h-1.5 rounded-full cursor-pointer accent-accent bg-surface-2 transition-all"
-                                        />
-                                    </div>
+                                    <PlayerScrubber
+                                        mediaRef={activeItemIsVideo ? videoRef : audioRef}
+                                        isPlaying={isPlaying}
+                                        formatSeconds={formatSeconds}
+                                        onCommitSeek={handleSeek}
+                                        variant="theater"
+                                    />
 
                                     {/* 2. Controls Row Below Progress Bar: Speed on Left, Centered Controls, Volume on Right */}
                                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -1579,7 +1950,7 @@ export function MultimediaTab({
                                             onClick={() => {
                                                 const speeds = [1, 1.25, 1.5, 2, 0.75];
                                                 const nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.length;
-                                                setPlaybackSpeed(speeds[nextIdx]);
+                                                updatePlaybackSpeed(speeds[nextIdx]);
                                             }}
                                             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-subtle text-primary text-[11px] font-mono font-bold transition-colors cursor-pointer shadow-2xs"
                                             title="Change Playback Speed"
@@ -1612,7 +1983,10 @@ export function MultimediaTab({
 
                                             <button
                                                 type="button"
-                                                onClick={() => handleSeek(Math.max(0, currentTime - 10))}
+                                                onClick={() => {
+                                                    const el = activeItemIsVideo ? videoRef.current : audioRef.current;
+                                                    handleSeek(Math.max(0, (el?.currentTime || 0) - 10));
+                                                }}
                                                 className="p-1.5 text-secondary hover:text-primary hover:bg-surface-2 rounded-lg transition-all cursor-pointer flex items-center justify-center"
                                                 title="Skip Back 10s"
                                             >
@@ -1630,7 +2004,10 @@ export function MultimediaTab({
 
                                             <button
                                                 type="button"
-                                                onClick={() => handleSeek(Math.min(duration || Infinity, currentTime + 10))}
+                                                onClick={() => {
+                                                    const el = activeItemIsVideo ? videoRef.current : audioRef.current;
+                                                    handleSeek(Math.min(el?.duration || Infinity, (el?.currentTime || 0) + 10));
+                                                }}
                                                 className="p-1.5 text-secondary hover:text-primary hover:bg-surface-2 rounded-lg transition-all cursor-pointer flex items-center justify-center"
                                                 title="Skip Forward 10s"
                                             >
@@ -1717,7 +2094,10 @@ export function MultimediaTab({
 
                                             <button
                                                 type="button"
-                                                onClick={() => handleSeek(Math.max(0, currentTime - 10))}
+                                                onClick={() => {
+                                                    const el = activeItemIsVideo ? videoRef.current : audioRef.current;
+                                                    handleSeek(Math.max(0, (el?.currentTime || 0) - 10));
+                                                }}
                                                 className="p-1.5 text-secondary hover:text-primary hover:bg-surface-2 rounded-lg transition-all cursor-pointer flex items-center justify-center"
                                                 title="Skip Back 10s"
                                             >
@@ -1735,7 +2115,10 @@ export function MultimediaTab({
 
                                             <button
                                                 type="button"
-                                                onClick={() => handleSeek(Math.min(duration || Infinity, currentTime + 10))}
+                                                onClick={() => {
+                                                    const el = activeItemIsVideo ? videoRef.current : audioRef.current;
+                                                    handleSeek(Math.min(el?.duration || Infinity, (el?.currentTime || 0) + 10));
+                                                }}
                                                 className="p-1.5 text-secondary hover:text-primary hover:bg-surface-2 rounded-lg transition-all cursor-pointer flex items-center justify-center"
                                                 title="Skip Forward 10s"
                                             >
@@ -1768,7 +2151,7 @@ export function MultimediaTab({
                                                 onClick={() => {
                                                     const speeds = [1, 1.25, 1.5, 2, 0.75];
                                                     const nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.length;
-                                                    setPlaybackSpeed(speeds[nextIdx]);
+                                                    updatePlaybackSpeed(speeds[nextIdx]);
                                                 }}
                                                 className="px-2 py-1 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border-subtle text-primary text-[11px] font-mono font-bold transition-colors cursor-pointer shadow-2xs"
                                                 title="Change Playback Speed"
@@ -1808,31 +2191,13 @@ export function MultimediaTab({
                                     </div>
 
                                     {/* Scrubber & Time */}
-                                    <div className="space-y-1">
-                                        <div className="flex items-center justify-between text-[11px] font-mono text-tertiary">
-                                            <span>{formatSeconds(displayScrubTime)}</span>
-                                            <span>{formatSeconds(duration || 0)}</span>
-                                        </div>
-                                        <input
-                                            type="range"
-                                            min="0"
-                                            max={duration || 100}
-                                            step="0.5"
-                                            value={displayScrubTime}
-                                            onPointerDown={() => {
-                                                setIsScrubbing(true);
-                                                setScrubValue(currentTime);
-                                            }}
-                                            onChange={(e) => {
-                                                setScrubValue(parseFloat(e.target.value));
-                                            }}
-                                            onPointerUp={(e) => {
-                                                setIsScrubbing(false);
-                                                handleSeek(parseFloat((e.target as HTMLInputElement).value));
-                                            }}
-                                            className="w-full h-1.5 rounded-full cursor-pointer accent-accent bg-surface-2 transition-all"
-                                        />
-                                    </div>
+                                    <PlayerScrubber
+                                        mediaRef={activeItemIsVideo ? videoRef : audioRef}
+                                        isPlaying={isPlaying}
+                                        formatSeconds={formatSeconds}
+                                        onCommitSeek={handleSeek}
+                                        variant="standard"
+                                    />
                                 </>
                             )}
                         </div>
@@ -1867,62 +2232,16 @@ export function MultimediaTab({
                                 </div>
                             </div>
 
-                            <div className={`${isFullWidthVideo ? "max-h-48" : "max-h-36"} overflow-y-auto space-y-1.5 pr-1`}>
-                                {upcomingQueue.length === 0 ? (
-                                    <div className="py-6 text-center text-[11px] text-tertiary">
-                                        Queue is empty
-                                    </div>
-                                ) : (
-                                    upcomingQueue.map((item) => {
-                                        const thumb = getItemThumbnail(item);
-                                        const isVid = isVideoFormat(item.format);
-                                        const isCurrentItem = activePlayingItem?.id === item.id;
-                                        return (
-                                            <div
-                                                key={item.id}
-                                                onClick={() => playMediaItem(item)}
-                                                className={`flex items-center justify-between p-1.5 rounded-lg transition-colors cursor-pointer group ${isCurrentItem
-                                                    ? "bg-accent/15 border border-accent/40 shadow-2xs"
-                                                    : "bg-surface-2 hover:bg-surface-3"
-                                                    }`}
-                                            >
-                                                <div className="flex items-center gap-2 min-w-0 flex-1">
-                                                    <div className="w-8 h-8 rounded-md bg-surface-1 overflow-hidden shrink-0 flex items-center justify-center border border-border-subtle/40">
-                                                        {thumb ? (
-                                                            <img
-                                                                src={thumb}
-                                                                alt=""
-                                                                className="w-full h-full object-cover"
-                                                            />
-                                                        ) : isVid ? (
-                                                            <Film size={12} className="text-secondary" />
-                                                        ) : (
-                                                            <Music size={12} className="text-accent" />
-                                                        )}
-                                                    </div>
-                                                    <div className="min-w-0 flex-1">
-                                                        <p className={`text-caption font-semibold truncate leading-tight ${isCurrentItem ? "text-accent font-bold" : "text-primary"}`}>
-                                                            {item.title}
-                                                        </p>
-                                                        <span className="text-[10px] font-mono text-tertiary">
-                                                            {formatDisplayBadge(item.format)}
-                                                        </span>
-                                                    </div>
-                                                </div>
-
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => dismissQueueItem(item.id, e)}
-                                                    className="w-6 h-6 flex items-center justify-center text-tertiary hover:text-status-danger rounded transition-colors ml-1 cursor-pointer shrink-0"
-                                                    title="Remove from queue"
-                                                >
-                                                    <X size={12} />
-                                                </button>
-                                            </div>
-                                        );
-                                    })
-                                )}
-                            </div>
+                            <MemoizedQueueList
+                                queue={upcomingQueue}
+                                activeItemId={activePlayingItem?.id}
+                                isFullWidthVideo={isFullWidthVideo}
+                                isVideoFormat={isVideoFormat}
+                                getItemThumbnail={getItemThumbnail}
+                                formatDisplayBadge={formatDisplayBadge}
+                                onPlayItem={playMediaItem}
+                                onDismissItem={dismissQueueItem}
+                            />
                         </div>
                     </div>
                 </div>

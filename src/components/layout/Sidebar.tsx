@@ -18,11 +18,9 @@ import {
     Sliders,
 } from "lucide-react";
 import { SidebarNavItem } from "./SidebarNavItem";
-import { ActiveStatusWidget } from "./ActiveStatusWidget";
 import { ThemeDropdown } from "../common/ThemeDropdown";
 import { AudioOutputDropdown } from "../common/AudioOutputDropdown";
 import { EqualizerDropdown } from "../common/EqualizerDropdown";
-import { WaveformVisualizer } from "../common/WaveformVisualizer";
 import logo from "../../assets/devizee-logo.png";
 import type { DownloadRecord, NowPlaying, TabType, PlaySource } from "../../types";
 import type { TranslationKey } from "../../lib/i18n";
@@ -35,11 +33,11 @@ export function Sidebar({
     setActiveTab,
     onScrollToTop,
     activeCount,
-    queuedCount,
+    queuedCount: _queuedCount,
     activeDownload,
     nowPlaying,
-    audioRef,
-    videoElementRef,
+    audioRef: _audioRef,
+    videoElementRef: _videoElementRef,
     theme,
     handleThemeChange,
     audioDevices = [],
@@ -80,6 +78,11 @@ export function Sidebar({
 }) {
     const pillVisible = nowPlaying.type !== "none";
     const pillPlaying = pillVisible && nowPlaying.state === "playing";
+
+    const originTab: TabType = (nowPlaying.source === "multimedia" || (!nowPlaying.source && !previewingId && playSource !== "livePlaylist"))
+        ? "multimedia"
+        : "dashboard";
+    const isOnOriginTab = activeTab === originTab;
 
     const handleTabClick = (tab: TabType) => {
         if (activeTab === tab) {
@@ -196,24 +199,16 @@ export function Sidebar({
                 />
             </nav>
 
-            {/* Sleek Mini-Player — Track title, thumbnail, wave animation, transport controls, slim progress bar */}
-            {pillVisible && (
+            {/* Sleek Mini-Player — Track title, thumbnail, transport controls, slim progress bar (hidden when already on origin tab) */}
+            {pillVisible && !isOnOriginTab && (
                 <div
                     onClick={() => {
-                        if (nowPlaying.source === "multimedia") {
-                            setActiveTab("multimedia");
-                        } else if (nowPlaying.source === "dashboard") {
-                            setActiveTab("dashboard");
-                        } else if (previewingId || playSource === "livePlaylist") {
-                            setActiveTab("dashboard");
-                        } else {
-                            setActiveTab("multimedia");
-                        }
+                        setActiveTab(originTab);
                     }}
                     className={`rounded-xl bg-surface-2 border border-border-subtle hover:border-accent/40 transition-all cursor-pointer shadow-2xs group ${
                         collapsed ? "mx-2 mb-2 p-2 flex flex-col items-center justify-center gap-1.5" : "mx-3 mb-3 p-2.5 space-y-2"
                     }`}
-                    title={collapsed ? `${pillPlaying ? "Playing" : "Paused"} ${nowPlaying.type} — Click to view` : "Click to view active media player"}
+                    title={collapsed ? `${pillPlaying ? "Playing" : "Paused"} ${nowPlaying.type} — Click to view in ${originTab === "dashboard" ? "Dashboard" : "Multimedia Hub"}` : `Click to view active playback in ${originTab === "dashboard" ? "Dashboard" : "Multimedia Hub"}`}
                 >
                     {collapsed ? (
                         <>
@@ -242,7 +237,7 @@ export function Sidebar({
                         </>
                     ) : (
                         <>
-                            {/* Track Info & Wave Animation */}
+                            {/* Track Info */}
                             <div className="flex items-center gap-2.5 min-w-0">
                                 {nowPlaying.thumbnail ? (
                                     <img
@@ -264,14 +259,6 @@ export function Sidebar({
                                         <span className="capitalize">{nowPlaying.state}</span>
                                     </div>
                                 </div>
-                                <WaveformVisualizer
-                                    mediaElement={
-                                        nowPlaying.source === "dashboard"
-                                            ? (nowPlaying.type === "audio" ? audioRef.current : videoElementRef.current)
-                                            : null
-                                    }
-                                    isPlaying={pillPlaying}
-                                />
                             </div>
 
                             {/* Slim Progress Bar */}
@@ -357,13 +344,6 @@ export function Sidebar({
                     )}
                 </div>
             )}
-
-            {/* Active Status widget */}
-            <ActiveStatusWidget
-                activeCount={activeCount}
-                queuedCount={queuedCount}
-                collapsed={collapsed}
-            />
 
             {/* Audio Output & Equalizer */}
             <div className={`border-t border-border-subtle ${collapsed ? "p-2 space-y-2" : "px-3 pt-3 pb-2 space-y-2.5"}`}>

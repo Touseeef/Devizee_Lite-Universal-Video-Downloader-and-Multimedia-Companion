@@ -187,6 +187,86 @@ pub fn get_ffmpeg_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     None
 }
 
+/// Helper function to locate the ffprobe binary (Absolute Paths)
+pub fn get_ffprobe_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    // 1. If ffmpeg was located, check adjacent directory for ffprobe
+    if let Some(ffmpeg_path) = get_ffmpeg_path(app) {
+        if let Some(parent) = ffmpeg_path.parent() {
+            let candidates = [
+                parent.join("ffprobe.exe"),
+                parent.join("ffprobe-x86_64-pc-windows-msvc.exe"),
+                parent.join("ffprobe"),
+            ];
+            for path in candidates {
+                if path.exists() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+
+    // 2. Check current_exe parent directory
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let candidates = [
+                exe_dir.join("ffprobe.exe"),
+                exe_dir.join("bin").join("ffprobe.exe"),
+                exe_dir.join("ffprobe-x86_64-pc-windows-msvc.exe"),
+                exe_dir.join("bin").join("ffprobe-x86_64-pc-windows-msvc.exe"),
+            ];
+            for path in candidates {
+                if path.exists() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+
+    // 3. Check Tauri resource_dir()
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let candidates = [
+            resource_dir.join("ffprobe.exe"),
+            resource_dir.join("bin").join("ffprobe.exe"),
+            resource_dir.join("ffprobe-x86_64-pc-windows-msvc.exe"),
+            resource_dir.join("bin").join("ffprobe-x86_64-pc-windows-msvc.exe"),
+        ];
+        for path in candidates {
+            if path.exists() {
+                return Some(path);
+            }
+        }
+    }
+
+    // 4. Check development paths relative to current working dir
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let dev_candidates = [
+        cwd.join("bin").join("ffprobe-x86_64-pc-windows-msvc.exe"),
+        cwd.join("src-tauri").join("bin").join("ffprobe-x86_64-pc-windows-msvc.exe"),
+        cwd.join("bin").join("ffprobe.exe"),
+        cwd.join("src-tauri").join("bin").join("ffprobe.exe"),
+        cwd.join("ffprobe.exe"),
+    ];
+    if let Some(path) = dev_candidates.into_iter().find(|path| path.exists()) {
+        return Some(path);
+    }
+
+    // 5. Check PATH environment variable fallback
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let p = dir.join("ffprobe.exe");
+            if p.exists() {
+                return Some(p);
+            }
+            let p_raw = dir.join("ffprobe");
+            if p_raw.exists() {
+                return Some(p_raw);
+            }
+        }
+    }
+
+    None
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineInfo {
     pub current_version: String,

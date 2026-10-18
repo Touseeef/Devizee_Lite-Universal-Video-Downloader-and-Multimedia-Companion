@@ -232,6 +232,14 @@ pub fn update_download_status(
     Ok(())
 }
 
+pub fn update_download_format(conn: &Connection, id: &str, format: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE downloads SET format = ?1 WHERE id = ?2",
+        (format, id),
+    )?;
+    Ok(())
+}
+
 pub fn hide_download(conn: &Connection, id: &str) -> Result<()> {
     conn.execute("UPDATE downloads SET hidden = 1 WHERE id = ?1", [id])?;
     Ok(())

@@ -17,6 +17,7 @@ import {
     Minimize2,
     Moon,
     Music,
+    Pause,
     Play,
     RotateCcw,
     RotateCw,
@@ -44,10 +45,11 @@ export interface VideoPresetDef {
 }
 
 export const VIDEO_PRESET_RESOLUTIONS: VideoPresetDef[] = [
+    { key: "8K", label: "8K (Ultra HD)", shortLabel: "8K", res: "4320p" },
+    { key: "4K", label: "4K (Ultra HD)", shortLabel: "4K", res: "2160p" },
+    { key: "1440p", label: "2K (1440p QHD)", shortLabel: "1440p", res: "1440p" },
     { key: "1080p", label: "1080p (Full HD)", shortLabel: "1080p", res: "1080p" },
     { key: "720p", label: "720p (HD)", shortLabel: "720p", res: "720p" },
-    { key: "4K", label: "4K (Ultra HD)", shortLabel: "4K", res: "2160p" },
-    { key: "Best", label: "Best Quality (Auto-Mux)", shortLabel: "Best", res: "max" },
     { key: "480p", label: "480p", shortLabel: "480p", res: "480p" },
     { key: "360p", label: "360p", shortLabel: "360p", res: "360p" },
 ];
@@ -63,10 +65,12 @@ function matchFormat(stdKey: string, formats: FormatOption[]): FormatOption | un
     return formats.find((f) => {
         const res = (f.resolution || "").toLowerCase();
         const lbl = (f.label || "").toLowerCase();
+        if (stdKey === "8K") return res === "4320p" || lbl.includes("8k") || lbl.includes("4320p");
+        if (stdKey === "4K") return res === "2160p" || lbl.includes("4k") || lbl.includes("2160p");
+        if (stdKey === "1440p") return res === "1440p" || lbl.includes("1440p") || lbl.includes("2k");
         if (stdKey === "1080p") return res === "1080p" || lbl.includes("1080p");
         if (stdKey === "720p") return res === "720p" || lbl.includes("720p");
-        if (stdKey === "4K") return res === "2160p" || lbl.includes("4k") || lbl.includes("2160p");
-        if (stdKey === "Best") return res === "max" || lbl.includes("best") || lbl.includes("auto-mux");
+        if (stdKey === "Best") return res === "max" || lbl.includes("best") || lbl.includes("auto-mux") || f.is_highest_available;
         if (stdKey === "480p") return res === "480p" || lbl.includes("480p");
         if (stdKey === "360p") return res === "360p" || lbl.includes("360p");
         return false;
@@ -75,9 +79,13 @@ function matchFormat(stdKey: string, formats: FormatOption[]): FormatOption | un
 
 function getHighestAvailableVideoFormat(formats: FormatOption[]): FormatOption | undefined {
     if (!formats || formats.length === 0) return undefined;
+    const fHighest = formats.find(f => f.is_highest_available);
+    if (fHighest) return fHighest;
+    const f8k = matchFormat("8K", formats);
+    if (f8k) return f8k;
     const f4k = matchFormat("4K", formats);
     if (f4k) return f4k;
-    const f1440 = formats.find(f => (f.resolution || "").includes("1440") || (f.label || "").toLowerCase().includes("1440"));
+    const f1440 = matchFormat("1440p", formats);
     if (f1440) return f1440;
     const f1080 = matchFormat("1080p", formats);
     if (f1080) return f1080;
@@ -197,6 +205,7 @@ export function VideoCard({
         videoElementRef,
         iframeRef,
         isAudioElementPlaying,
+        isLoadingAudioId,
         previewingId,
         volume,
         isMuted,
@@ -233,6 +242,8 @@ export function VideoCard({
     const [isRefreshingStream, setIsRefreshingStream] = useState(false);
 
     const isAudioSelected = !!selectedFormat?.is_audio_only;
+    const isLoadingThisAudio = isLoadingAudioId === videoInfo.id;
+    const isThisPreviewing = previewingId === videoInfo.id || isLoadingThisAudio;
     const isAudioPreviewing = previewingId === videoInfo.id && isAudioElementPlaying;
 
     const formatLocalDateTime = (date: Date) => {
@@ -428,20 +439,23 @@ export function VideoCard({
         return () => window.removeEventListener("mousedown", handleClickOutside);
     }, [isDestDropdownOpen]);
 
-    // Deliverable 1: Initial format pill selection immediately on URL paste
+    // Deliverable 1: No pre-selected quality on initial load
+    // Keep selectedFormat as null until probing finishes or user clicks an option
     useEffect(() => {
-        if (!selectedFormat) {
-            const def1080 = VIDEO_PRESET_RESOLUTIONS[0]; // 1080p (Full HD)
-            setSelectedFormat({
-                format_id: "preset_1080p",
-                label: def1080.label,
-                ext: "mp4",
-                is_audio_only: false,
-                resolution: def1080.res,
-                filesize_approx: null,
-            });
+        // If probing has completed and user hasn't selected a format yet, select the best/highest available
+        if (!selectedFormat && videoInfo.video_formats && videoInfo.video_formats.length > 0) {
+            const matched = matchFormat("1080p", videoInfo.video_formats)
+                || matchFormat("Best", videoInfo.video_formats)
+                || getHighestAvailableVideoFormat(videoInfo.video_formats);
+            if (matched) {
+                setSelectedFormat({
+                    ...matched,
+                    ext: "mp4",
+                    label: matched.label,
+                });
+            }
         }
-    }, [videoInfo.id]);
+    }, [videoInfo.video_formats, videoInfo.id]);
 
     // Deliverable 2 & 3: Background Metadata Sync & Smart Fallback
     useEffect(() => {
@@ -577,7 +591,7 @@ export function VideoCard({
         : currentDestination;
 
     return (
-        <div className="bg-surface-1 rounded-2xl p-5 border border-border-subtle relative overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-fast shadow-sm space-y-4">
+        <div className="bg-surface-1 rounded-2xl p-5 border border-border-subtle relative overflow-visible animate-in fade-in slide-in-from-bottom-2 duration-fast shadow-sm space-y-4">
             {/* Floating Toast Notification for Smart Fallbacks & Resolution Updates */}
             {toastMessage && (
                 <div className="absolute top-4 right-4 left-4 sm:left-auto sm:max-w-md z-50 p-3 rounded-xl bg-surface-1/95 border border-status-warning/40 shadow-floating backdrop-blur-md flex items-center justify-between gap-2.5 animate-in fade-in slide-in-from-top-2 duration-fast text-body-sm text-primary">
@@ -839,16 +853,29 @@ export function VideoCard({
                                 <button
                                     type="button"
                                     onClick={() => toggleAudioPreview(videoInfo.url, videoInfo.id)}
+                                    disabled={isLoadingThisAudio}
                                     className={`px-3 py-1.5 rounded-lg text-caption font-semibold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer border ${isAudioPreviewing
                                         ? "bg-accent text-white border-accent ring-1 ring-accent"
+                                        : isThisPreviewing
+                                        ? "bg-accent/15 text-accent border-accent/40"
                                         : "bg-surface-2 hover:bg-surface-3 text-primary border-border-subtle hover:border-accent/40"
                                         }`}
                                     title="Stream lightweight audio only to check contents and save network bandwidth"
                                 >
-                                    {isAudioPreviewing ? (
+                                    {isLoadingThisAudio ? (
+                                        <>
+                                            <Loader2 size={13} className="animate-spin text-accent" />
+                                            <span>Connecting audio...</span>
+                                        </>
+                                    ) : isAudioPreviewing ? (
                                         <>
                                             <VolumeX size={13} className="text-white animate-pulse" />
                                             <span>{t("pause_audio")}</span>
+                                        </>
+                                    ) : isThisPreviewing ? (
+                                        <>
+                                            <Volume2 size={13} className="text-accent" />
+                                            <span>Resume Preview</span>
                                         </>
                                     ) : (
                                         <>
@@ -891,7 +918,7 @@ export function VideoCard({
                         </div>
 
                         {/* Audio Preview Transport Controls & Scrubber (Matching Playlist Panel) */}
-                        {isAudioPreviewing && (() => {
+                        {isThisPreviewing && (() => {
                             const effectivePreviewDuration = Number.isFinite(previewDuration) && previewDuration > 0
                                 ? previewDuration
                                 : (videoInfo?.duration || 0);
@@ -899,12 +926,21 @@ export function VideoCard({
                                 <div className="mt-3 p-3 rounded-xl bg-surface-2/70 border border-border-subtle space-y-2 animate-in fade-in duration-fast">
                                     <div className="flex items-center justify-between text-caption text-secondary font-mono text-[10px]">
                                         <span className="flex items-center gap-1.5 text-accent font-semibold">
-                                            <Volume2 size={12} className="animate-pulse" />
-                                            <span>Playing Audio Preview</span>
-                                            <WaveformVisualizer
-                                                mediaElement={audioRef.current}
-                                                isPlaying={isAudioElementPlaying}
-                                            />
+                                            {isLoadingThisAudio ? (
+                                                <>
+                                                    <Loader2 size={12} className="animate-spin text-accent" />
+                                                    <span>Connecting Audio Stream...</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Volume2 size={12} className={isAudioPreviewing ? "animate-pulse" : ""} />
+                                                    <span>{isAudioPreviewing ? "Playing Audio Preview" : "Audio Preview Paused"}</span>
+                                                    <WaveformVisualizer
+                                                        mediaElement={audioRef.current}
+                                                        isPlaying={isAudioElementPlaying}
+                                                    />
+                                                </>
+                                            )}
                                         </span>
                                         <span className="font-bold text-primary">
                                             {formatSeconds(previewTime)} / {formatSeconds(effectivePreviewDuration)}
@@ -924,6 +960,20 @@ export function VideoCard({
                                     />
                                     <div className="flex items-center justify-between">
                                         <div className="flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleAudioPreview(videoInfo.url, videoInfo.id)}
+                                                className="w-6 h-6 rounded-md bg-accent hover:bg-accent-hover text-white flex items-center justify-center transition-colors cursor-pointer"
+                                                title={isAudioPreviewing ? "Pause" : "Play"}
+                                            >
+                                                {isLoadingThisAudio ? (
+                                                    <Loader2 size={10} className="animate-spin" />
+                                                ) : isAudioPreviewing ? (
+                                                    <Pause size={10} fill="currentColor" />
+                                                ) : (
+                                                    <Play size={10} fill="currentColor" className="ml-0.5" />
+                                                )}
+                                            </button>
                                             <button
                                                 type="button"
                                                 onClick={() => handleSeekRelative(-10)}
@@ -1012,9 +1062,16 @@ export function VideoCard({
                                 )}
                             </div>
                             {!isAudioSelected && selectedFormat && (
-                                <span className="text-[11px] text-accent font-semibold">
-                                    Active: {selectedFormat.label} [MP4]
-                                </span>
+                                <div className="flex flex-col sm:items-end">
+                                    <span className="text-[11px] text-accent font-semibold">
+                                        Active: {selectedFormat.label} [MP4]
+                                    </span>
+                                    {(selectedFormat.resolution === "2160p" || selectedFormat.label?.toLowerCase().includes("4k") || selectedFormat.label?.includes("2160")) && (
+                                        <span className="text-[10px] text-amber-400/90 font-normal">
+                                            Note: 4K uses VP9/AV1 codec; some video editors may require transcoding before import.
+                                        </span>
+                                    )}
+                                </div>
                             )}
                         </div>
 
@@ -1033,10 +1090,14 @@ export function VideoCard({
                                                 ? matchFormat(preset.key, videoInfo.video_formats)
                                                 : undefined;
                                             const isUnavailable = hasProbedFormats && !matched;
-                                            const isMax = hasProbedFormats && !!matched && !!highestAvailable && (
-                                                matched.format_id === highestAvailable.format_id ||
-                                                (preset.key === "4K" && (highestAvailable.resolution === "2160p" || highestAvailable.label?.toLowerCase().includes("4k"))) ||
-                                                (preset.key === "1080p" && (highestAvailable.resolution === "1080p" || highestAvailable.label?.toLowerCase().includes("1080p")) && !matchFormat("4K", videoInfo.video_formats))
+                                            const isMax = hasProbedFormats && !!matched && (
+                                                matched.is_highest_available ||
+                                                (!!highestAvailable && (
+                                                    matched.format_id === highestAvailable.format_id ||
+                                                    (preset.key === "8K" && highestAvailable.resolution === "4320p") ||
+                                                    (preset.key === "4K" && (highestAvailable.resolution === "2160p" || highestAvailable.label?.toLowerCase().includes("4k"))) ||
+                                                    (preset.key === "1080p" && (highestAvailable.resolution === "1080p" || highestAvailable.label?.toLowerCase().includes("1080p")) && !matchFormat("4K", videoInfo.video_formats))
+                                                ))
                                             );
                                             const isSelected = !isAudioSelected && (
                                                 selectedFormat?.resolution === preset.res ||
@@ -1084,7 +1145,9 @@ export function VideoCard({
                                                     title={
                                                         isUnavailable
                                                             ? "Resolution unavailable for this media"
-                                                            : `Download video in ${preset.label} as MP4${approxSize ? ` (${approxSize})` : ""}`
+                                                            : preset.key === "4K"
+                                                                ? `Download video in 4K as MP4${approxSize ? ` (${approxSize})` : ""} — Note: Uses VP9/AV1 codec; some video editors may require transcoding`
+                                                                : `Download video in ${preset.label} as MP4${approxSize ? ` (${approxSize})` : ""}`
                                                     }
                                                 >
                                                     <span>{preset.label}</span>
@@ -1137,12 +1200,14 @@ export function VideoCard({
                                                     }`}
                                                     title="Select more video resolutions"
                                                 >
-                                                    <option value="" disabled>More Resolutions...</option>
-                                                    {extraFormats.map((f) => (
-                                                        <option key={f.format_id + f.label} value={f.format_id} className="bg-surface-1 text-primary">
-                                                            {f.label}
-                                                        </option>
-                                                    ))}
+                                                    {extraFormats.map((f) => {
+                                                        const est = formatEstimatedSize(f, videoInfo.duration);
+                                                        return (
+                                                            <option key={f.format_id + f.label} value={f.format_id} className="bg-surface-1 text-primary">
+                                                                {f.label}{est ? ` (${est})` : ""}
+                                                            </option>
+                                                        );
+                                                    })}
                                                 </select>
                                             );
                                         })()}

@@ -7,6 +7,7 @@ export type FormatOption = {
     is_audio_only: boolean;
     resolution: string | null;
     filesize_approx: number | null;
+    is_highest_available?: boolean;
 };
 
 export type Chapter = {
