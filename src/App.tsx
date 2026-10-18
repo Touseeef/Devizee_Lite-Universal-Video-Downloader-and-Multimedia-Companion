@@ -1744,7 +1744,8 @@ export default function App() {
     try {
       const streamUrl = await invoke<string>("get_video_stream_url", {
         url: cleanUrl,
-        cookies_from_browser: settings.cookiesFromBrowser && settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null,
+        cookiesFromBrowser: settings.cookiesFromBrowser && settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null,
+        isAudio: true,
       });
 
       if (previewingIdRef.current !== songId) {
@@ -2498,45 +2499,102 @@ export default function App() {
       ? `${baseDisplayFormat} [Clip ${trimStart}-${trimEnd}]`
       : baseDisplayFormat;
 
-    // 3. Duplicate check logic (W2-8: capture the record for the enhanced dialog)
-    if (!duplicateAction && !hasValidTrimRange) {
-      const existing = history.find(
-        (h) =>
-          h.url === info.url &&
-          h.status === "completed" &&
-          h.format.toLowerCase().includes(ext.toLowerCase())
-      );
-      if (existing) {
-        // Try to compute an estimated size for the new download from
-        // format metadata (yt-dlp provides filesize_approx when available)
-        let newEstimatedSize: number | null = null;
-        if (info.video_formats) {
-          const m = info.video_formats.find((f: any) => f.format_id === formatId);
-          if (m?.filesize_approx) newEstimatedSize = m.filesize_approx;
-        }
-        if (!newEstimatedSize && info.audio_formats) {
-          const m = info.audio_formats.find((f: any) => f.format_id === formatId);
-          if (m?.filesize_approx) newEstimatedSize = m.filesize_approx;
-        }
+    // Extract resolution tag for filename and title disambiguation
+    let resTag = "";
+    if (isAudio) {
+      resTag = ext.toUpperCase();
+    } else {
+      const match = (formatLabel || baseDisplayFormat || formatId).match(/(8k|4k|2160p|1440p|2k|1080p|720p|480p|360p|240p|144p)/i);
+      if (match) {
+        const m = match[1].toLowerCase();
+        if (m === "2160p" || m === "4k") resTag = "4K";
+        else if (m === "1440p" || m === "2k") resTag = "1440p";
+        else if (m === "1080p") resTag = "1080p";
+        else if (m === "720p") resTag = "720p";
+        else if (m === "480p") resTag = "480p";
+        else if (m === "360p") resTag = "360p";
+        else if (m === "240p") resTag = "240p";
+        else if (m === "144p") resTag = "144p";
+        else if (m === "8k") resTag = "8K";
+        else resTag = match[1].toUpperCase();
+      } else {
+        resTag = ext.toUpperCase();
+      }
+    }
 
-        setDuplicateDialog({
-          isOpen: true,
-          formatId,
-          ext,
-          isAudio,
-          specificInfo,
-          formatLabel,
-          existingRecord: {
-            title: existing.title,
-            format: existing.format,
-            file_size: existing.file_size,
-            file_path: existing.file_path,
-            date_added: existing.date_added,
-          },
-          newEstimatedSize,
-          newLabel: baseDisplayFormat,
-        });
-        return;
+    // Build task title with resolution suffix: e.g. "Title [Clip ...] [4K]" or "Title [360p]"
+    const cleanTitle = (info.title || "video").trim();
+    const clipTag = hasValidTrimRange ? ` [Clip ${trimStart}-${trimEnd}]` : "";
+    let taskTitle = cleanTitle;
+    if (!taskTitle.toLowerCase().endsWith(`[${resTag.toLowerCase()}]`)) {
+      taskTitle = `${cleanTitle}${clipTag} [${resTag}]`;
+    } else if (clipTag && !taskTitle.includes("[Clip")) {
+      taskTitle = `${cleanTitle}${clipTag}`;
+    }
+    if (duplicateAction === "keep_both") {
+      const existingSameTitle = history.filter(h => h.title.startsWith(taskTitle));
+      if (existingSameTitle.length > 0) {
+        taskTitle = `${taskTitle} (${existingSameTitle.length + 1})`;
+      }
+    }
+
+    // 3. Duplicate check logic: inspect URL, ID, and matching format/quality
+    if (!duplicateAction && !hasValidTrimRange) {
+      const existing = history.find((h) => {
+        if (h.status !== "completed") return false;
+        const isSameUrl = h.url === info.url;
+        const isSameId = Boolean(info.id && (h.id.startsWith(info.id + "-") || h.url.includes(info.id)));
+        if (!isSameUrl && !isSameId) return false;
+
+        if (isAudio) {
+          return isAudioFormat(h.format);
+        } else {
+          const hFormatLower = h.format.toLowerCase();
+          const targetResLower = resTag.toLowerCase();
+          return hFormatLower.includes(targetResLower) || (!isAudioFormat(h.format) && !h.format.includes("Audio"));
+        }
+      });
+
+      if (existing) {
+        const prefAction = settings.duplicateAction || "ask";
+        if (prefAction === "skip") {
+          return;
+        }
+        if (prefAction === "overwrite") {
+          duplicateAction = "overwrite";
+        } else if (prefAction === "rename") {
+          duplicateAction = "keep_both";
+        } else {
+          // "ask": present DuplicateDialog
+          let newEstimatedSize: number | null = null;
+          if (info.video_formats) {
+            const m = info.video_formats.find((f: any) => f.format_id === formatId);
+            if (m?.filesize_approx) newEstimatedSize = m.filesize_approx;
+          }
+          if (!newEstimatedSize && info.audio_formats) {
+            const m = info.audio_formats.find((f: any) => f.format_id === formatId);
+            if (m?.filesize_approx) newEstimatedSize = m.filesize_approx;
+          }
+
+          setDuplicateDialog({
+            isOpen: true,
+            formatId,
+            ext,
+            isAudio,
+            specificInfo,
+            formatLabel,
+            existingRecord: {
+              title: existing.title,
+              format: existing.format,
+              file_size: existing.file_size,
+              file_path: existing.file_path,
+              date_added: existing.date_added,
+            },
+            newEstimatedSize,
+            newLabel: baseDisplayFormat,
+          });
+          return;
+        }
       }
     }
 
@@ -2544,14 +2602,18 @@ export default function App() {
     const taskId = `${info.id}-${Date.now()}`;
 
     const targetBaseDir = customFolder || settings.saveFolder;
-    const targetVideoDir = customFolder ? customFolder : (settings.videoFolder || null);
-    const targetAudioDir = customFolder ? customFolder : (settings.audioFolder || null);
-    const effectiveFolder = customFolder || (isAudio ? targetAudioDir : targetVideoDir) || targetBaseDir;
+    const targetVideoDir = customFolder
+      ? customFolder
+      : (settings.autoOrganize ? (settings.videoFolder || null) : targetBaseDir);
+    const targetAudioDir = customFolder
+      ? customFolder
+      : (settings.autoOrganize ? (settings.audioFolder || null) : targetBaseDir);
+    const effectiveFolder = customFolder || (settings.autoOrganize ? (isAudio ? targetAudioDir : targetVideoDir) : targetBaseDir) || targetBaseDir;
 
     const newRecord: DownloadRecord = {
       id: taskId,
       url: info.url,
-      title: info.title,
+      title: taskTitle,
       file_path: effectiveFolder ? `${effectiveFolder}/` : null,
       status: "starting",
       percent: 0,
@@ -2595,7 +2657,7 @@ export default function App() {
       await invoke("start_download", {
         taskId: taskId,
         url: info.url,
-        title: info.title,
+        title: taskTitle,
         formatId: formatId,
         formatLabel: displayFormat,
         isAudioOnly: isAudio,
@@ -2612,6 +2674,7 @@ export default function App() {
         customFlags: settings.customFlags ? settings.customFlags : null,
         scanAntivirus: settings.scanAntivirus,
         downloadSections: downloadSectionsArg,
+        filenameTemplate: settings.filenameTemplate || null,
         estimatedSizeBytes: estimatedSize,
         downloadSubtitles: downloadSubtitlesOverride !== undefined ? downloadSubtitlesOverride : (settings.downloadSubtitles ?? false),
         subtitleLanguages: settings.subtitleLanguages || "all",

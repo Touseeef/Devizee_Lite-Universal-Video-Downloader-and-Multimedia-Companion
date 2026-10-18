@@ -656,6 +656,7 @@ pub async fn fetch_video_info(
 pub async fn get_video_stream_url(
     url: String,
     cookies_from_browser: Option<String>,
+    is_audio: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     if !crate::bridge::is_safe_web_url(&url) {
@@ -666,9 +667,14 @@ pub async fn get_video_stream_url(
     }
     let yt_dlp_path = get_yt_dlp_path(&app)?;
     let mut cmd = Command::new(&yt_dlp_path);
+    let format_selector = if is_audio.unwrap_or(false) {
+        "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best"
+    } else {
+        "best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[ext=mp4]/best"
+    };
     cmd.args([
         "-f",
-        "best[vcodec!=none][acodec!=none][ext=mp4]/best[vcodec!=none][acodec!=none]/best[ext=mp4]/best",
+        format_selector,
         "-g",
         "--no-playlist",
         "--force-ipv4",

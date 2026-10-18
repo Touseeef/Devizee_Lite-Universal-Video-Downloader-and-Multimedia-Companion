@@ -1,11 +1,11 @@
 // src/components/media/MultimediaTab.tsx
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
-    ArrowLeftRight,
     ArrowUp,
     ArrowUpDown,
     Check,
     CheckSquare,
+    Clapperboard,
     Download,
     ExternalLink,
     Film,
@@ -794,15 +794,21 @@ export function MultimediaTab({
             } else if (e.code === "KeyF" && isVid) {
                 e.preventDefault();
                 toggleFullscreen();
-            } else if (e.code === "Escape" && isFullscreen) {
-                e.preventDefault();
-                toggleFullscreen();
+            } else if (e.code === "Escape") {
+                if (isFullscreen) {
+                    e.preventDefault();
+                    toggleFullscreen();
+                }
+                if (isFullWidthVideo) {
+                    e.preventDefault();
+                    setIsFullWidthVideo(false);
+                }
             }
         };
 
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [activePlayingItem, isPlaying, volume, isMuted, isFullscreen, selectedAudioDevice]);
+    }, [activePlayingItem, isPlaying, volume, isMuted, isFullscreen, isFullWidthVideo, selectedAudioDevice]);
 
     // Mouse Wheel Volume on Multimedia Player with queue drawer guard
     const handleWheelVolume = (e: React.WheelEvent) => {
@@ -1431,7 +1437,6 @@ export function MultimediaTab({
                             <video
                                 ref={videoRef}
                                 preload="auto"
-                                crossOrigin="anonymous"
                                 playsInline
                                 poster={getItemThumbnail(activePlayingItem, "hqdefault") || undefined}
                                 onPlay={() => setIsPlaying(true)}
@@ -1700,7 +1705,7 @@ export function MultimediaTab({
                                             } hover:scale-105 active:scale-95 backdrop-blur-md border border-white/20 flex items-center justify-center transition-all duration-200 cursor-pointer shadow-md`}
                                             title={isFullWidthVideo ? "Theater Mode Active (Click for Standard View)" : "Switch to Full-Width Theater Mode"}
                                         >
-                                            <ArrowLeftRight size={15} />
+                                            <Clapperboard size={15} />
                                         </button>
                                     )}
 

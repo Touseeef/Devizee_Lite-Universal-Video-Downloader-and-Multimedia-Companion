@@ -261,20 +261,6 @@ export function Sidebar({
                                 </div>
                             </div>
 
-                            {/* Slim Progress Bar */}
-                            <div className="w-full bg-surface-3 rounded-full h-1 overflow-hidden">
-                                <div
-                                    className="bg-accent h-full transition-all duration-300"
-                                    style={{
-                                        width: `${
-                                            nowPlaying.duration && nowPlaying.duration > 0
-                                                ? Math.min(100, Math.max(0, ((nowPlaying.currentTime || 0) / nowPlaying.duration) * 100))
-                                                : pillPlaying ? 65 : 20
-                                        }%`,
-                                    }}
-                                />
-                            </div>
-
                             {/* Transport Controls */}
                             <div className="flex items-center justify-between pt-0.5" onClick={(e) => e.stopPropagation()}>
                                 <button
