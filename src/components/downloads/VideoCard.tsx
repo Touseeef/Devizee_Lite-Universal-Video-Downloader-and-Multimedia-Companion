@@ -17,9 +17,7 @@ import {
     Minimize2,
     Moon,
     Music,
-    Pause,
     Play,
-    RotateCcw,
     RotateCw,
     Scissors,
     Subtitles,
@@ -30,12 +28,10 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { formatFileSize, formatEstimatedSize, formatSecondsToTime, parseTimeToSeconds } from "../../lib/format";
-import { WaveformVisualizer } from "../common/WaveformVisualizer";
 import { TimeSegmentInput } from "./TimeSegmentInput";
 import { DualRangeSlider } from "./DualRangeSlider";
 import type { DownloadRecord, FormatOption, VideoInfo } from "../../types";
 import type { TranslationKey } from "../../lib/i18n";
-import { attachEqualizerToMedia, ensureAudioContext } from "../../lib/audioContext";
 
 export interface VideoPresetDef {
     key: string;
@@ -108,12 +104,6 @@ export type VideoManagerApi = {
     videoContainerRef: RefObject<HTMLDivElement | null>;
     videoElementRef: RefObject<HTMLVideoElement | null>;
     iframeRef: RefObject<HTMLIFrameElement | null>;
-    previewingId: string | null;
-    isAudioElementPlaying: boolean;
-    isLoadingAudioId: string | null;
-    previewTime: number;
-    previewDuration: number;
-    audioRef: RefObject<HTMLAudioElement | null>;
     volume: number;
     isMuted: boolean;
     isTrimming: boolean;
@@ -128,9 +118,6 @@ export type VideoManagerApi = {
     handleCloseVideoPlayer: () => void;
     exitFullscreenAndKeepPlaying: () => void;
     sendIframeCommand: (func: string, args?: any[]) => void;
-    toggleAudioPreview: (url: string, id: string, forceRefresh?: boolean) => void;
-    handleSeek: (seconds: number) => void;
-    handleSeekRelative: (offset: number) => void;
     toggleMute: () => void;
     handleVolumeChange: (newVol: number) => void;
     adjustTrimTimestamp: (currentVal: string, setter: (v: string) => void, delta: number) => void;
@@ -147,8 +134,6 @@ export type VideoManagerApi = {
     handleRetryDownload: (record: DownloadRecord) => void;
     openFile: (path: string | null) => void;
     formatSeconds: (secs: number) => string;
-    setisAudioElementPlaying: (v: boolean) => void;
-    setPreviewingId: (id: string | null) => void;
     transitionPlayback: (next: import("../../types").NowPlaying) => void;
     nowPlaying: import("../../types").NowPlaying;
     stopAudioPlayback: () => void;
@@ -169,7 +154,7 @@ export function VideoCard({
     setSelectedFormat,
     activeCardTask: _activeCardTask,
     onDismissProgress: _onDismissProgress,
-    t,
+    t: _t,
     vm,
     isAnalyzing = false,
     existingDownloads = [],
@@ -204,9 +189,6 @@ export function VideoCard({
         videoContainerRef,
         videoElementRef,
         iframeRef,
-        isAudioElementPlaying,
-        isLoadingAudioId,
-        previewingId,
         volume,
         isMuted,
         isTrimming,
@@ -221,19 +203,11 @@ export function VideoCard({
         handleCloseVideoPlayer,
         exitFullscreenAndKeepPlaying,
         sendIframeCommand,
-        toggleAudioPreview,
         toggleMute,
         handleVolumeChange,
         adjustTrimTimestamp,
         handleStartDownload,
-        stopAudioPlayback,
         transitionPlayback,
-        previewTime,
-        previewDuration,
-        audioRef,
-        handleSeek,
-        handleSeekRelative,
-        formatSeconds,
     } = vm;
 
     const [isStartingDownload, setIsStartingDownload] = useState(false);
@@ -242,9 +216,6 @@ export function VideoCard({
     const [isRefreshingStream, setIsRefreshingStream] = useState(false);
 
     const isAudioSelected = !!selectedFormat?.is_audio_only;
-    const isLoadingThisAudio = isLoadingAudioId === videoInfo.id;
-    const isThisPreviewing = previewingId === videoInfo.id || isLoadingThisAudio;
-    const isAudioPreviewing = previewingId === videoInfo.id && isAudioElementPlaying;
 
     const formatLocalDateTime = (date: Date) => {
         const pad = (n: number) => n.toString().padStart(2, '0');
@@ -317,13 +288,6 @@ export function VideoCard({
         setIncludeSubtitles(Boolean(settings?.downloadSubtitles ?? false));
     }, [videoInfo.id, settings?.downloadSubtitles]);
 
-    useEffect(() => {
-        if (videoElementRef.current) {
-            attachEqualizerToMedia(videoElementRef.current);
-            ensureAudioContext()?.resume().catch(() => {});
-        }
-    }, [videoStreamUrl]);
-
     const toggleSubtitles = () => {
         if (hasSubtitles === false) return;
         const nextState = !includeSubtitles;
@@ -366,27 +330,23 @@ export function VideoCard({
         setIsRefreshingStream(true);
         setVideoPlaybackError(false);
         try {
-            if (isAudioPreviewing) {
-                toggleAudioPreview(videoInfo.url, videoInfo.id, true);
-            } else {
-                // If YouTube iframe player is active, reload iframe source
-                if (iframeRef?.current && iframeRef.current.src) {
-                    const currentSrc = iframeRef.current.src;
-                    iframeRef.current.src = "about:blank";
-                    setTimeout(() => {
-                        if (iframeRef?.current) {
-                            iframeRef.current.src = currentSrc;
-                        }
-                    }, 50);
-                }
-                await handlePlayVideo({
-                    id: videoInfo.id,
-                    url: videoInfo.url,
-                    title: videoInfo.title,
-                    thumbnail: videoInfo.thumbnail,
-                    duration_string: videoInfo.duration_string || "",
-                }, true);
+            // If YouTube iframe player is active, reload iframe source
+            if (iframeRef?.current && iframeRef.current.src) {
+                const currentSrc = iframeRef.current.src;
+                iframeRef.current.src = "about:blank";
+                setTimeout(() => {
+                    if (iframeRef?.current) {
+                        iframeRef.current.src = currentSrc;
+                    }
+                }, 50);
             }
+            await handlePlayVideo({
+                id: videoInfo.id,
+                url: videoInfo.url,
+                title: videoInfo.title,
+                thumbnail: videoInfo.thumbnail,
+                duration_string: videoInfo.duration_string || "",
+            }, true);
         } finally {
             setTimeout(() => setIsRefreshingStream(false), 600);
         }
@@ -618,7 +578,6 @@ export function VideoCard({
                 <div className="lg:col-span-5 space-y-3">
                     <div
                         ref={videoContainerRef}
-                        onPointerDown={() => stopAudioPlayback()}
                         onWheel={(e) => {
                             if ((e.target as HTMLElement)?.closest('[data-queue-drawer="true"]')) {
                                 return;
@@ -651,12 +610,7 @@ export function VideoCard({
                                             onEnded={handleVideoEnded}
                                             onPlay={() => {
                                                 setVideoPlaybackError(false);
-                                                stopAudioPlayback();
                                                 transitionPlayback({ type: "video", id: videoInfo.id, state: "playing" });
-                                                if (videoElementRef.current) {
-                                                    attachEqualizerToMedia(videoElementRef.current);
-                                                    ensureAudioContext()?.resume().catch(() => {});
-                                                }
                                             }}
                                             onPause={() => {
                                                 transitionPlayback({ type: "video", id: videoInfo.id, state: "paused" });
@@ -691,16 +645,7 @@ export function VideoCard({
                                                         title="Download complete media to watch in Multimedia Hub"
                                                     >
                                                         <Download size={14} className="stroke-[2.5]" />
-                                                        <span>Download Below</span>
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => toggleAudioPreview(videoInfo.url, videoInfo.id)}
-                                                        className="px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border-subtle text-primary text-caption font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                                                        title="Preview audio track directly"
-                                                    >
-                                                        <Volume2 size={13} className="text-accent" />
-                                                        <span>Audio Preview</span>
+                                                         <span>Download Below</span>
                                                     </button>
                                                     <button
                                                         type="button"
@@ -848,44 +793,7 @@ export function VideoCard({
                         <p className="text-secondary text-caption truncate mt-0.5 font-medium">{videoInfo.uploader}</p>
 
                         <div className="flex flex-wrap items-center justify-between gap-2.5 mt-3 pt-2.5 border-t border-border-subtle/50">
-                            {/* Bandwidth Saver: Play Audio Only Preview Button + Refresh Stream + Saves Data Badge */}
-                            <div className="flex items-center gap-2 flex-wrap">
-                                <button
-                                    type="button"
-                                    onClick={() => toggleAudioPreview(videoInfo.url, videoInfo.id)}
-                                    disabled={isLoadingThisAudio}
-                                    className={`px-3 py-1.5 rounded-lg text-caption font-semibold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer border ${isAudioPreviewing
-                                        ? "bg-accent text-white border-accent ring-1 ring-accent"
-                                        : isThisPreviewing
-                                        ? "bg-accent/15 text-accent border-accent/40"
-                                        : "bg-surface-2 hover:bg-surface-3 text-primary border-border-subtle hover:border-accent/40"
-                                        }`}
-                                    title="Stream lightweight audio only to check contents and save network bandwidth"
-                                >
-                                    {isLoadingThisAudio ? (
-                                        <>
-                                            <Loader2 size={13} className="animate-spin text-accent" />
-                                            <span>Connecting audio...</span>
-                                        </>
-                                    ) : isAudioPreviewing ? (
-                                        <>
-                                            <VolumeX size={13} className="text-white animate-pulse" />
-                                            <span>{t("pause_audio")}</span>
-                                        </>
-                                    ) : isThisPreviewing ? (
-                                        <>
-                                            <Volume2 size={13} className="text-accent" />
-                                            <span>Resume Preview</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Volume2 size={13} className="text-accent" />
-                                            <span>{t("preview_audio")}</span>
-                                            <span className="text-[11px] opacity-75 font-normal">(Less Data)</span>
-                                        </>
-                                    )}
-                                </button>
-                            </div>
+                            <span className="text-[12px] text-tertiary">Select format & click Download</span>
 
                             {/* Persistent Media Volume Slider */}
                             <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-2 border border-border-subtle shadow-2xs">
@@ -916,93 +824,6 @@ export function VideoCard({
                                 </span>
                             </div>
                         </div>
-
-                        {/* Audio Preview Transport Controls & Scrubber (Matching Playlist Panel) */}
-                        {isThisPreviewing && (() => {
-                            const effectivePreviewDuration = Number.isFinite(previewDuration) && previewDuration > 0
-                                ? previewDuration
-                                : (videoInfo?.duration || 0);
-                            return (
-                                <div className="mt-3 p-3 rounded-xl bg-surface-2/70 border border-border-subtle space-y-2 animate-in fade-in duration-fast">
-                                    <div className="flex items-center justify-between text-caption text-secondary font-mono text-[10px]">
-                                        <span className="flex items-center gap-1.5 text-accent font-semibold">
-                                            {isLoadingThisAudio ? (
-                                                <>
-                                                    <Loader2 size={12} className="animate-spin text-accent" />
-                                                    <span>Connecting Audio Stream...</span>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <Volume2 size={12} className={isAudioPreviewing ? "animate-pulse" : ""} />
-                                                    <span>{isAudioPreviewing ? "Playing Audio Preview" : "Audio Preview Paused"}</span>
-                                                    <WaveformVisualizer
-                                                        mediaElement={audioRef.current}
-                                                        isPlaying={isAudioElementPlaying}
-                                                    />
-                                                </>
-                                            )}
-                                        </span>
-                                        <span className="font-bold text-primary">
-                                            {formatSeconds(previewTime)} / {formatSeconds(effectivePreviewDuration)}
-                                        </span>
-                                    </div>
-                                    <input
-                                        type="range"
-                                        min="0"
-                                        max={effectivePreviewDuration || 100}
-                                        step="0.5"
-                                        value={previewTime}
-                                        onChange={(e) => handleSeek(parseFloat(e.target.value))}
-                                        className="w-full h-1 cursor-pointer rounded-full outline-none appearance-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-sm [&::-webkit-slider-thumb]:-mt-1"
-                                        style={{
-                                            background: `linear-gradient(to right, var(--color-accent) 0%, var(--color-accent) ${(previewTime / Math.max(1, effectivePreviewDuration)) * 100}%, var(--color-surface-3) ${(previewTime / Math.max(1, effectivePreviewDuration)) * 100}%, var(--color-surface-3) 100%)`,
-                                        }}
-                                    />
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => toggleAudioPreview(videoInfo.url, videoInfo.id)}
-                                                className="w-6 h-6 rounded-md bg-accent hover:bg-accent-hover text-white flex items-center justify-center transition-colors cursor-pointer"
-                                                title={isAudioPreviewing ? "Pause" : "Play"}
-                                            >
-                                                {isLoadingThisAudio ? (
-                                                    <Loader2 size={10} className="animate-spin" />
-                                                ) : isAudioPreviewing ? (
-                                                    <Pause size={10} fill="currentColor" />
-                                                ) : (
-                                                    <Play size={10} fill="currentColor" className="ml-0.5" />
-                                                )}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleSeekRelative(-10)}
-                                                className="text-[10px] text-secondary hover:text-primary flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-1 border border-border-subtle cursor-pointer hover:border-accent/30 transition-colors"
-                                            >
-                                                <RotateCcw size={10} /> -10s
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleSeekRelative(10)}
-                                                className="text-[10px] text-secondary hover:text-primary flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-1 border border-border-subtle cursor-pointer hover:border-accent/30 transition-colors"
-                                            >
-                                                +10s <RotateCw size={10} />
-                                            </button>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                stopAudioPlayback();
-                                                transitionPlayback({ type: "none" });
-                                            }}
-                                            className="text-[10px] text-secondary hover:text-status-danger transition-colors cursor-pointer"
-                                        >
-                                            Dismiss Audio
-                                        </button>
-                                    </div>
-                                </div>
-                            );
-                        })()}
                     </div>
                 </div>
 

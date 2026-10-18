@@ -42,7 +42,7 @@ import type { DownloadRecord, NowPlaying } from "../../types";
 import type { TranslationKey } from "../../lib/i18n";
 import { formatFileSize } from "../../lib/format";
 import { formatDisplayBadge } from "../../lib/formatClassify";
-import { routeAudioDevice, attachEqualizerToMedia, ensureAudioContext } from "../../lib/audioContext";
+import { routeAudioDevice } from "../../lib/audioContext";
 import { WaveformVisualizer } from "../common/WaveformVisualizer";
 import { PlayerScrubber } from "./PlayerScrubber";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
@@ -453,12 +453,6 @@ export function MultimediaTab({
     // We stash the intent here and flush it in a useEffect after re-render.
     const pendingVideoPlayRef = useRef<string | null>(null);
 
-    // Attach the 8-band Web Audio equalizer to both audio and video elements on mount.
-    // Runs once after mount — attach is idempotent, so repeated calls are safe.
-    useEffect(() => {
-        if (audioRef.current) attachEqualizerToMedia(audioRef.current);
-        if (videoRef.current) attachEqualizerToMedia(videoRef.current);
-    }, []);
 
     type LocalMediaFile = {
         id: string;
@@ -798,8 +792,8 @@ export function MultimediaTab({
                 if (isFullscreen) {
                     e.preventDefault();
                     toggleFullscreen();
-                }
-                if (isFullWidthVideo) {
+                    setIsFullWidthVideo(false);
+                } else if (isFullWidthVideo) {
                     e.preventDefault();
                     setIsFullWidthVideo(false);
                 }
@@ -832,10 +826,13 @@ export function MultimediaTab({
     // Sync global master volume into whichever media element is loaded
     useEffect(() => {
         const effective = isMuted ? 0 : volume;
-        if (videoRef.current) videoRef.current.volume = effective;
+        if (videoRef.current) {
+            videoRef.current.volume = effective;
+            videoRef.current.muted = isMuted || effective === 0;
+        }
         if (audioRef.current) {
             audioRef.current.volume = effective;
-            attachEqualizerToMedia(audioRef.current);
+            audioRef.current.muted = isMuted || effective === 0;
         }
     }, [volume, isMuted, activePlayingItem]);
 
@@ -916,14 +913,11 @@ export function MultimediaTab({
                 return;
             }
             el.pause();
-            const ctx = ensureAudioContext();
-            if (ctx && ctx.state === "suspended") {
-                ctx.resume().catch(() => { });
-            }
-            attachEqualizerToMedia(el);
             el.src = src;
             el.playbackRate = playbackSpeed;
-            el.volume = isMuted ? 0 : volume;
+            const effective = isMuted ? 0 : volume;
+            el.volume = effective;
+            el.muted = isMuted || effective === 0;
             routeAudioDevice(selectedAudioDevice || "default", el);
 
             if (initialSeek > 0) {
@@ -946,14 +940,11 @@ export function MultimediaTab({
             const el = audioRef.current;
             if (!el) return;
             el.pause();
-            const ctx = ensureAudioContext();
-            if (ctx && ctx.state === "suspended") {
-                ctx.resume().catch(() => { });
-            }
-            attachEqualizerToMedia(el);       // idempotent — runs once
             el.src = src;
             el.playbackRate = playbackSpeed;
-            el.volume = isMuted ? 0 : volume;
+            const effective = isMuted ? 0 : volume;
+            el.volume = effective;
+            el.muted = isMuted || effective === 0;
             routeAudioDevice(selectedAudioDevice || "default", el);
 
             if (initialSeek > 0) {
@@ -993,15 +984,11 @@ export function MultimediaTab({
         // Guard the src-change race on the deferred path too
         suppressEndedRef.current = true;
 
-        const ctx = ensureAudioContext();
-        if (ctx && ctx.state === "suspended") {
-            ctx.resume().catch(() => { });
-        }
-        attachEqualizerToMedia(el);
-
         el.pause();
         el.src = src;
-        el.volume = isMuted ? 0 : volume;
+        const effective = isMuted ? 0 : volume;
+        el.volume = effective;
+        el.muted = isMuted || effective === 0;
         routeAudioDevice(selectedAudioDevice || "default", el);
         el.play()
             .then(() => {
@@ -1393,7 +1380,6 @@ export function MultimediaTab({
             <audio
                 ref={audioRef}
                 preload="auto"
-                crossOrigin="anonymous"
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
                 onSeeking={onStartSeekingOrWaiting}
@@ -1444,8 +1430,9 @@ export function MultimediaTab({
                                 onLoadedData={() => {
                                     if (videoRef.current) {
                                         videoRef.current.playbackRate = playbackSpeed;
-                                        videoRef.current.volume = isMuted ? 0 : volume;
-                                        attachEqualizerToMedia(videoRef.current);
+                                        const effective = isMuted ? 0 : volume;
+                                        videoRef.current.volume = effective;
+                                        videoRef.current.muted = isMuted || effective === 0;
                                     }
                                 }}
                                 onError={() => {

@@ -28,7 +28,7 @@ import {
   isAudioFormat,
 } from "./lib/formatClassify";
 import { createTranslator } from "./lib/i18n";
-import { globalAudioState, routeAudioDevice, applyEqualizerPreset, attachEqualizerToMedia, ensureAudioContext } from "./lib/audioContext";
+import { globalAudioState, routeAudioDevice, applyEqualizerPreset } from "./lib/audioContext";
 
 import { ConfirmDialog } from "./components/common/ConfirmDialog";
 import { CloseAppConfirmDialog } from "./components/common/CloseAppConfirmDialog";
@@ -184,7 +184,6 @@ export default function App() {
       } catch {}
     }
     setisAudioElementPlaying(false);
-    setPreviewingId(null);
     setActiveAudioPlaying(null);
     sendIframeCommand("pauseVideo");
     setNowPlaying({ type: "none" });
@@ -246,12 +245,11 @@ export default function App() {
         videoElementRef.current.pause();
       }
       setActiveVideoPlaying(false);
-      // Stop Dashboard audio preview
+      // Stop Dashboard audio player
       if (audioRef.current && !audioRef.current.paused) {
         audioRef.current.pause();
       }
       setisAudioElementPlaying(false);
-      setPreviewingId(null);
     } else {
       if (next.type !== "none") {
         setPlaySource("livePlaylist");
@@ -261,7 +259,6 @@ export default function App() {
           audioRef.current.pause();
         }
         setisAudioElementPlaying(false);
-        setPreviewingId(null);
       } else if (next.type === "audio") {
         if (videoElementRef.current && !videoElementRef.current.paused) {
           videoElementRef.current.pause();
@@ -271,42 +268,12 @@ export default function App() {
       }
     }
   }, [sendIframeCommand]);
-  // In-Line Audio Preview & Scrubbing State
+  // Audio Player State (for downloaded audio items in sidebar / library)
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [previewingId, setPreviewingId] = useState<string | null>(null);
-  const previewingIdRef = useRef<string | null>(null);
   const [isAudioElementPlaying, setisAudioElementPlaying] = useState(false);
-  const [isLoadingAudioId, setIsLoadingAudioId] = useState<string | null>(null);
   const [previewTime, setPreviewTime] = useState(0);
   const [previewDuration, setPreviewDuration] = useState(0);
   const [multimediaTargetRecord, setMultimediaTargetRecord] = useState<DownloadRecord | null>(null);
-
-  // ─── F-29: Bounded audio blob cache with URL revocation ───
-  // Every preview creates a Blob + object URL from raw bytes. Without a cap
-  // and revoke, these accumulate in browser memory for the entire session.
-  // Cap = 8 entries (older evicted first). Revoke on eviction AND on overwrite.
-  const AUDIO_CACHE_CAP = 8;
-  const audioStreamCache = useRef<Map<string, string>>(new Map());
-  const cacheAudioBlobUrl = (songId: string, blobUrl: string) => {
-    const cache = audioStreamCache.current;
-    // If a stale entry exists for this key, revoke it before overwriting
-    const existing = cache.get(songId);
-    if (existing && existing !== blobUrl) {
-      try { URL.revokeObjectURL(existing); } catch { }
-      cache.delete(songId);
-    }
-    // FIFO eviction: Map preserves insertion order
-    while (cache.size >= AUDIO_CACHE_CAP) {
-      const firstKey = cache.keys().next().value as string | undefined;
-      if (!firstKey) break;
-      const firstUrl = cache.get(firstKey);
-      if (firstUrl) {
-        try { URL.revokeObjectURL(firstUrl); } catch { }
-      }
-      cache.delete(firstKey);
-    }
-    cache.set(songId, blobUrl);
-  };
 
   // --- NEW: Audio Output Devices State ---
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -323,20 +290,6 @@ export default function App() {
     }
   };
 
-  // Hook 8-band Equalizer to Dashboard Audio Preview and Direct Video playback elements
-  useEffect(() => {
-    if (audioRef.current) {
-      ensureAudioContext();
-      attachEqualizerToMedia(audioRef.current);
-    }
-  }, [audioRef.current]);
-
-  useEffect(() => {
-    if (videoElementRef.current) {
-      ensureAudioContext();
-      attachEqualizerToMedia(videoElementRef.current);
-    }
-  }, [videoElementRef.current]);
 
   // W2-9: expose folder/file openers globally so PlaylistPanel chips can
   // trigger the same behavior without prop drilling.
@@ -443,7 +396,6 @@ export default function App() {
       audioRef.current.pause();
     }
     setisAudioElementPlaying(false);
-    setPreviewingId(null);
     setActiveAudioPlaying(null);
   }, []);
 
@@ -491,7 +443,7 @@ export default function App() {
       autoOrganize: true,
 
       filenameTemplate: "%(title)s [%(id)s].%(ext)s",
-      duplicateAction: "rename",
+      duplicateAction: "ask",
       defaultPreset: "best",
       oneClickDownload: false,
       maxParallel: 3,
@@ -761,7 +713,6 @@ export default function App() {
     if (!item.file_path || !audioRef.current) return;
     if (videoElementRef.current) videoElementRef.current.pause();
     sendIframeCommand("pauseVideo");
-    setPreviewingId(null);
     setActiveAudioPlaying(item);
     transitionPlayback({ type: "audio", id: item.id, state: "playing" });
     audioRef.current.src = convertFileSrc(item.file_path);
@@ -811,6 +762,58 @@ export default function App() {
       prev === "off" ? "all" : prev === "all" ? "one" : "off"
     );
   };
+
+  // Connect sidebar player buttons to dashboard playback when not handled by MultimediaTab
+  useEffect(() => {
+    const handleGlobalMediaToggle = () => {
+      if (nowPlaying.source === "multimedia") {
+        return; // Handled by MultimediaTab
+      }
+      if (activeAudioPlaying && audioRef.current) {
+        if (audioRef.current.paused) {
+          audioRef.current.play().then(() => setisAudioElementPlaying(true)).catch(() => {});
+          transitionPlayback({ type: "audio", id: activeAudioPlaying.id, state: "playing" });
+        } else {
+          audioRef.current.pause();
+          setisAudioElementPlaying(false);
+          transitionPlayback({ type: "audio", id: activeAudioPlaying.id, state: "paused" });
+        }
+      } else if (activeVideoPlaying) {
+        if (videoElementRef.current) {
+          if (videoElementRef.current.paused) {
+            videoElementRef.current.play().catch(() => {});
+          } else {
+            videoElementRef.current.pause();
+          }
+        } else {
+          sendIframeCommand(nowPlaying.type !== "none" && nowPlaying.state === "playing" ? "pauseVideo" : "playVideo");
+        }
+      }
+    };
+
+    const handleGlobalMediaNext = () => {
+      if (nowPlaying.source === "multimedia") return;
+      if (audioQueue.length > 0) {
+        audioNext();
+      }
+    };
+
+    const handleGlobalMediaPrev = () => {
+      if (nowPlaying.source === "multimedia") return;
+      if (audioQueue.length > 0) {
+        audioPrev();
+      }
+    };
+
+    window.addEventListener("devizee-media-toggle-play", handleGlobalMediaToggle);
+    window.addEventListener("devizee-media-next", handleGlobalMediaNext);
+    window.addEventListener("devizee-media-prev", handleGlobalMediaPrev);
+    return () => {
+      window.removeEventListener("devizee-media-toggle-play", handleGlobalMediaToggle);
+      window.removeEventListener("devizee-media-next", handleGlobalMediaNext);
+      window.removeEventListener("devizee-media-prev", handleGlobalMediaPrev);
+    };
+  }, [nowPlaying, activeAudioPlaying, activeVideoPlaying, audioQueue, audioNext, audioPrev, sendIframeCommand, transitionPlayback]);
 
   // Global UI Zoom state with persistence
   const [zoomLevel, setZoomLevel] = useState<number>(() => {
@@ -1576,7 +1579,6 @@ export default function App() {
       audioRef.current.pause();
     }
     setisAudioElementPlaying(false);
-    setPreviewingId(null);
     setActiveAudioPlaying(null);
     transitionPlayback({ type: "video", id: targetVideo.id, state: "playing" });
 
@@ -1655,123 +1657,6 @@ export default function App() {
   };
 
 
-  // Audio preview playback handlers with instantaneous cache & seeking
-  const toggleAudioPreview = async (targetUrl: string, songId: string, forceRefresh = false) => {
-    unlockAudioContext();
-    if (!audioRef.current) return;
-
-    // FIX: yt-dlp defaults to extracting the whole playlist if the URL contains playlist parameters
-    // Strip them so we strictly preview the individual song
-    let cleanUrl = targetUrl;
-    try {
-      const parsed = new URL(targetUrl);
-      parsed.searchParams.delete('list');
-      parsed.searchParams.delete('index');
-      cleanUrl = parsed.toString();
-    } catch (e) { }
-
-    // 1. Pause Video Element & Iframe (but keep it mounted so position is preserved)
-    if (videoElementRef.current) videoElementRef.current.pause();
-    sendIframeCommand("pauseVideo");
-    // Do NOT call setActiveVideoPlaying(false) — that unmounts the video element and loses position.
-
-    if (forceRefresh) {
-      if (audioStreamCache.current.has(songId)) {
-        const oldUrl = audioStreamCache.current.get(songId);
-        if (oldUrl && oldUrl.startsWith("blob:")) {
-          try { URL.revokeObjectURL(oldUrl); } catch (_) {}
-        }
-        audioStreamCache.current.delete(songId);
-      }
-    } else if (previewingId === songId) {
-      if (isAudioElementPlaying) {
-        audioRef.current.pause();
-        setisAudioElementPlaying(false);
-        transitionPlayback({ type: "none" });
-      } else {
-        audioRef.current.play().then(() => {
-          setisAudioElementPlaying(true);
-          transitionPlayback({ type: "audio", id: songId, state: "playing" });
-        }).catch(() => { });
-      }
-      return;
-    }
-
-    audioRef.current.pause();
-    audioRef.current.removeAttribute("src");
-    audioRef.current.load();
-    setActiveAudioPlaying(null); // Fix: Clear Audio Hub state
-    setPlaySource(playlistInfo ? "livePlaylist" : "none");
-    setPreviewingId(songId);
-    previewingIdRef.current = songId;
-    setisAudioElementPlaying(false);
-    setPreviewTime(0);
-    transitionPlayback({ type: "audio", id: songId, state: "playing" });
-
-    // Apply persisted volume
-    audioRef.current.volume = isMuted ? 0 : volume;
-    // Ensure the shared EQ chain is attached before playback begins
-    attachEqualizerToMedia(audioRef.current);
-
-    // Instant Playback from cache if already resolved
-    if (!forceRefresh && audioStreamCache.current.has(songId)) {
-      const cachedUrl = audioStreamCache.current.get(songId)!;
-      audioRef.current.src = cachedUrl;
-      audioRef.current.load();
-      audioRef.current.play()
-        .then(() => {
-          if (previewingIdRef.current === songId) {
-            setisAudioElementPlaying(true);
-            setIsLoadingAudioId(null);
-          }
-        })
-        .catch((err) => {
-          console.error("Playback error:", err);
-          if (previewingIdRef.current === songId) {
-            setIsLoadingAudioId(null);
-          }
-        });
-      return;
-    }
-
-    setIsLoadingAudioId(songId);
-
-    // Root Cause Documented: The previous implementation fetched entire audio streams via Tauri byte
-    // buffers (fetch_audio_bytes), converting multi-megabyte payloads to JavaScript arrays, choking IPC
-    // serialization and causing playback failures and freezes.
-    // Clean Solution: Stream directly using direct audio/video stream URL (get_video_stream_url) with
-    // a native <audio> element and cached stream URL / blob caching.
-    try {
-      const streamUrl = await invoke<string>("get_video_stream_url", {
-        url: cleanUrl,
-        cookiesFromBrowser: settings.cookiesFromBrowser && settings.cookiesFromBrowser !== "none" ? settings.cookiesFromBrowser : null,
-        isAudio: true,
-      });
-
-      if (previewingIdRef.current !== songId) {
-        return;
-      }
-
-      cacheAudioBlobUrl(songId, streamUrl);
-      if (audioRef.current && previewingIdRef.current === songId) {
-        audioRef.current.src = streamUrl;
-        audioRef.current.load();
-        await audioRef.current.play();
-        setisAudioElementPlaying(true);
-      }
-    } catch (err) {
-      console.error("Audio stream error:", err);
-      if (previewingIdRef.current === songId) {
-        setPreviewingId(null);
-        previewingIdRef.current = null;
-        transitionPlayback({ type: "none" });
-      }
-    } finally {
-      if (previewingIdRef.current === songId) {
-        setIsLoadingAudioId(null);
-      }
-    }
-  };
 
   const handleAudioTimeUpdate = () => {
     if (audioRef.current) {
@@ -1868,20 +1753,6 @@ export default function App() {
     setActiveVideoPlaying(false);
     transitionPlayback({ type: "none" });
   }, [settings.autoplay, playlistInfo, videoInfo, selectedPlaylistItems, handlePlayVideo, transitionPlayback, audioRepeat, sendIframeCommand]);
-
-  const handleSeek = (seconds: number) => {
-    if (audioRef.current && isAudioElementPlaying) {
-      audioRef.current.currentTime = seconds;
-      setPreviewTime(seconds);
-    } else if (activeVideoPlaying) {
-      if (videoElementRef.current) {
-        videoElementRef.current.currentTime = seconds;
-      } else {
-        sendIframeCommand("seekTo", [seconds, true]);
-      }
-      setPreviewTime(seconds);
-    }
-  };
 
   function handleSeekRelative(delta: number) {
     if (audioRef.current && isAudioElementPlaying) {
@@ -2020,7 +1891,6 @@ export default function App() {
       } catch (_) {}
     }
     setisAudioElementPlaying(false);
-    setPreviewingId(null);
 
     setSearchResults(null);
     setFetchError("");
@@ -2525,12 +2395,7 @@ export default function App() {
     // Build task title with resolution suffix: e.g. "Title [Clip ...] [4K]" or "Title [360p]"
     const cleanTitle = (info.title || "video").trim();
     const clipTag = hasValidTrimRange ? ` [Clip ${trimStart}-${trimEnd}]` : "";
-    let taskTitle = cleanTitle;
-    if (!taskTitle.toLowerCase().endsWith(`[${resTag.toLowerCase()}]`)) {
-      taskTitle = `${cleanTitle}${clipTag} [${resTag}]`;
-    } else if (clipTag && !taskTitle.includes("[Clip")) {
-      taskTitle = `${cleanTitle}${clipTag}`;
-    }
+    let taskTitle = `${cleanTitle}${clipTag} [${resTag}]`;
     if (duplicateAction === "keep_both") {
       const existingSameTitle = history.filter(h => h.title.startsWith(taskTitle));
       if (existingSameTitle.length > 0) {
@@ -2538,20 +2403,28 @@ export default function App() {
       }
     }
 
-    // 3. Duplicate check logic: inspect URL, ID, and matching format/quality
-    if (!duplicateAction && !hasValidTrimRange) {
+    // 3. Duplicate check logic: inspect URL, ID, and matching format/quality/clip
+    if (!duplicateAction) {
       const existing = history.find((h) => {
         if (h.status !== "completed") return false;
         const isSameUrl = h.url === info.url;
         const isSameId = Boolean(info.id && (h.id.startsWith(info.id + "-") || h.url.includes(info.id)));
         if (!isSameUrl && !isSameId) return false;
 
+        // Clip match: a trimmed download is never a duplicate of a full download
+        const hHasClip = h.title.includes("[Clip");
+        if (hasValidTrimRange !== hHasClip) return false;
+        if (hasValidTrimRange && hHasClip) {
+          const clipPattern = `[Clip ${trimStart}-${trimEnd}]`;
+          if (!h.title.includes(clipPattern)) return false;
+        }
+
         if (isAudio) {
           return isAudioFormat(h.format);
         } else {
           const hFormatLower = h.format.toLowerCase();
           const targetResLower = resTag.toLowerCase();
-          return hFormatLower.includes(targetResLower) || (!isAudioFormat(h.format) && !h.format.includes("Audio"));
+          return hFormatLower.includes(targetResLower) || h.title.toLowerCase().includes(`[${targetResLower}]`);
         }
       });
 
@@ -3039,7 +2912,6 @@ export default function App() {
           }
           setisAudioElementPlaying(false);
           setActiveAudioPlaying(null);
-          setPreviewingId(null);
           const vidId = videoInfo?.id || (nowPlayingRef.current.type === "video" ? nowPlayingRef.current.id : "hero-video");
           if (vidId) {
             transitionPlayback({ type: "video", id: vidId, state: "playing" });
@@ -3196,7 +3068,6 @@ export default function App() {
           selectedEqPreset={selectedEqPreset}
           onSelectEqPreset={handleEqPresetChange}
           playSource={playSource}
-          previewingId={previewingId}
           t={t}
           onOpenWelcome={() => setIsWelcomeOpen(true)}
           unreadAnnouncementsCount={unreadAnnouncementsCount}
@@ -3208,13 +3079,8 @@ export default function App() {
       <audio
         ref={audioRef}
         preload="auto"
-        crossOrigin="anonymous"
         onPlay={() => {
           setisAudioElementPlaying(true);
-          if (audioRef.current) {
-            attachEqualizerToMedia(audioRef.current);
-            ensureAudioContext()?.resume().catch(() => { });
-          }
         }}
         onLoadedMetadata={() => {
           if (audioRef.current) {
@@ -3231,17 +3097,15 @@ export default function App() {
           // the ended handler will clear to {none}.
           if (audioRef.current && audioRef.current.currentTime > 0 &&
             audioRef.current.currentTime < (audioRef.current.duration || Infinity)) {
-            const id = previewingId || activeAudioPlaying?.id;
+            const id = activeAudioPlaying?.id;
             if (id) transitionPlayback({ type: "audio", id, state: "paused" });
           }
         }}
         onTimeUpdate={handleAudioTimeUpdate}
         onEnded={handleAudioEnded}
         onError={(e) => {
-          console.error("Audio playback error on preview stream:", e);
-          setIsLoadingAudioId(null);
+          console.error("Audio playback error:", e);
           setisAudioElementPlaying(false);
-          setPreviewingId(null);
           setActiveAudioPlaying(null);
           transitionPlayback({ type: "none" });
         }}
@@ -3456,12 +3320,6 @@ export default function App() {
                 videoContainerRef,
                 videoElementRef,
                 iframeRef,
-                previewingId,
-                isAudioElementPlaying,
-                isLoadingAudioId,
-                previewTime,
-                previewDuration,
-                audioRef,
                 volume,
                 isMuted,
                 isTrimming,
@@ -3476,9 +3334,6 @@ export default function App() {
                 handleCloseVideoPlayer,
                 exitFullscreenAndKeepPlaying,
                 sendIframeCommand,
-                toggleAudioPreview,
-                handleSeek,
-                handleSeekRelative,
                 toggleMute,
                 handleVolumeChange,
                 adjustTrimTimestamp,
@@ -3486,8 +3341,6 @@ export default function App() {
                 handleRetryDownload,
                 openFile,
                 formatSeconds,
-                setisAudioElementPlaying,
-                setPreviewingId,
                 transitionPlayback,
                 nowPlaying,
                 stopAudioPlayback,
@@ -3526,22 +3379,6 @@ export default function App() {
                   duration_string: item.duration_string || "",
                 });
               }}
-              onPreviewAudio={toggleAudioPreview}
-              previewingId={previewingId}
-              isAudioElementPlaying={isAudioElementPlaying}
-              isLoadingAudioId={isLoadingAudioId}
-              previewTime={previewTime}
-              previewDuration={previewDuration}
-              onSeek={handleSeek}
-              onSeekRelative={handleSeekRelative}
-              onClosePreview={() => {
-                if (audioRef.current) audioRef.current.pause();
-                setisAudioElementPlaying(false);
-                setPreviewingId(null);
-                transitionPlayback({ type: "none" });
-              }}
-              audioRef={audioRef}
-              formatSeconds={formatSeconds}
             />
           )}
 
@@ -3563,22 +3400,7 @@ export default function App() {
                 handleStartDownload(f.formatId, f.ext, f.isAudio, entry, f.label);
               }}
               onPlayVideo={handlePlayVideo}
-              onPreviewAudio={toggleAudioPreview}
-              previewingId={previewingId}
-              isAudioElementPlaying={isAudioElementPlaying}
-              isLoadingAudioId={isLoadingAudioId}
-              previewTime={previewTime}
-              previewDuration={previewDuration}
-              onSeek={handleSeek}
-              onSeekRelative={handleSeekRelative}
-              onClosePreview={() => {
-                if (audioRef.current) audioRef.current.pause();
-                setisAudioElementPlaying(false);
-                setPreviewingId(null);
-                transitionPlayback({ type: "none" });
-              }}
               history={history}
-              audioRef={audioRef}
               activeVideoInfo={videoInfo}
               activeVideoId={videoInfo?.id || null}
               nowPlaying={nowPlaying}

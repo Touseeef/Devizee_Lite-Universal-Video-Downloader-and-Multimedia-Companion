@@ -46,7 +46,6 @@ export function Sidebar({
     selectedEqPreset = "flat",
     onSelectEqPreset,
     playSource = "none",
-    previewingId = null,
     t,
     unreadAnnouncementsCount = 0,
     onOpenAnnouncements,
@@ -70,7 +69,6 @@ export function Sidebar({
     selectedEqPreset?: string;
     onSelectEqPreset?: (presetId: string) => void;
     playSource?: PlaySource;
-    previewingId?: string | null;
     t?: (key: TranslationKey) => string;
     onOpenWelcome?: () => void;
     unreadAnnouncementsCount?: number;
@@ -79,7 +77,7 @@ export function Sidebar({
     const pillVisible = nowPlaying.type !== "none";
     const pillPlaying = pillVisible && nowPlaying.state === "playing";
 
-    const originTab: TabType = (nowPlaying.source === "multimedia" || (!nowPlaying.source && !previewingId && playSource !== "livePlaylist"))
+    const originTab: TabType = (nowPlaying.source === "multimedia" || (!nowPlaying.source && playSource !== "livePlaylist"))
         ? "multimedia"
         : "dashboard";
     const isOnOriginTab = activeTab === originTab;

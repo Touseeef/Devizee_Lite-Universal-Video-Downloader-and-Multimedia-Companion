@@ -261,19 +261,19 @@ export const PlayerScrubber = React.memo(function PlayerScrubber({
                 className="group relative w-full h-5 flex items-center cursor-pointer touch-none"
             >
                 {/* Track Bar Background */}
-                <div className="relative w-full h-1.5 group-hover:h-2 bg-neutral-200 dark:bg-surface-3 rounded-full overflow-hidden transition-all duration-150 border border-border-subtle/80">
+                <div className="relative w-full h-2 group-hover:h-2.5 bg-slate-200/90 dark:bg-surface-3 rounded-full overflow-hidden transition-all duration-150 border border-slate-300 dark:border-border-subtle shadow-inner">
                     {/* Buffered Ranges */}
                     {bufferedElements}
                     {/* Played Progress Bar */}
                     <div
-                        className="absolute top-0 bottom-0 left-0 bg-accent rounded-full transition-none"
+                        className="absolute top-0 bottom-0 left-0 bg-accent rounded-full transition-none shadow-xs"
                         style={{ width: `${progressPercent}%` }}
                     />
                 </div>
 
-                {/* Scrubber Thumb */}
+                {/* Scrubber Thumb — Always clearly visible, scales slightly on hover */}
                 <div
-                    className="absolute w-3 h-3 -ml-1.5 rounded-full bg-accent shadow-sm ring-2 ring-surface-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none"
+                    className="absolute w-3.5 h-3.5 -ml-1.75 rounded-full bg-accent shadow-md ring-2 ring-surface-1 group-hover:scale-125 transition-transform duration-150 pointer-events-none"
                     style={{ left: `${progressPercent}%` }}
                 />
 

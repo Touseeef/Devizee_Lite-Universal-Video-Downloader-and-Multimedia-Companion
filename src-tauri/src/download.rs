@@ -926,58 +926,157 @@ fn disambiguate_filename_template(
     title: &str,
     ext: &str,
     format_label: Option<&str>,
+    format_id: &str,
+    is_audio_only: bool,
+    download_sections: Option<&str>,
     base_template: &str,
 ) -> String {
-    if !base_template.contains("%(title)s.%(ext)s") && !base_template.contains("%(title)") {
-        return base_template.to_string();
-    }
-
-    let stem = sanitize_clean_stem(title);
-    let target_file = target_dir.join(format!("{}.{}", stem, ext));
-
-    if !target_file.exists() {
-        return base_template.to_string();
-    }
-
     let quality_tag = format_label
-        .map(|l| {
-            l.split([' ', '(', '['])
-                .next()
-                .unwrap_or("")
-                .trim()
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .collect::<String>()
+        .and_then(|l| {
+            let lower = l.to_lowercase();
+            if lower.contains("8k") || lower.contains("4320") {
+                Some("8K")
+            } else if lower.contains("4k") || lower.contains("2160") {
+                Some("4K")
+            } else if lower.contains("1440") || lower.contains("2k") {
+                Some("1440p")
+            } else if lower.contains("1080") {
+                Some("1080p")
+            } else if lower.contains("720") {
+                Some("720p")
+            } else if lower.contains("480") {
+                Some("480p")
+            } else if lower.contains("360") {
+                Some("360p")
+            } else if lower.contains("240") {
+                Some("240p")
+            } else if lower.contains("144") {
+                Some("144p")
+            } else if lower.contains("320") {
+                Some("320k")
+            } else if lower.contains("128") {
+                Some("128k")
+            } else {
+                None
+            }
         })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "copy".to_string());
+        .map(String::from)
+        .unwrap_or_else(|| {
+            if is_audio_only {
+                ext.to_uppercase()
+            } else if format_id.contains("4320") {
+                "8K".to_string()
+            } else if format_id.contains("2160") {
+                "4K".to_string()
+            } else if format_id.contains("1440") {
+                "1440p".to_string()
+            } else if format_id.contains("1080") {
+                "1080p".to_string()
+            } else if format_id.contains("720") {
+                "720p".to_string()
+            } else if format_id.contains("480") {
+                "480p".to_string()
+            } else if format_id.contains("360") {
+                "360p".to_string()
+            } else {
+                ext.to_uppercase()
+            }
+        });
 
-    let candidate_file = target_dir.join(format!("{} [{}].{}", stem, quality_tag, ext));
-    if !candidate_file.exists() {
-        return base_template.replace("%(title)s", &format!("%(title)s [{}]", quality_tag));
-    }
+    let clip_tag = download_sections
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            let clean = s.trim().trim_start_matches('*').replace(':', "_");
+            format!(" [Clip {}]", clean)
+        })
+        .unwrap_or_default();
 
-    for i in 1..=50 {
-        let numbered = target_dir.join(format!("{} [{}_{}].{}", stem, quality_tag, i, ext));
-        if !numbered.exists() {
-            return base_template.replace("%(title)s", &format!("%(title)s [{}_{}]", quality_tag, i));
+    let tag_insertion = format!(" [{quality_tag}]{clip_tag}");
+
+    let mut template = base_template.to_string();
+    if !template.contains(&format!("[{quality_tag}]")) {
+        if template.contains(" [%(id)s]") {
+            template = template.replace(" [%(id)s]", &format!("{tag_insertion} [%(id)s]"));
+        } else if template.contains("[%(id)s]") {
+            template = template.replace("[%(id)s]", &format!("{tag_insertion} [%(id)s]"));
+        } else if template.contains(".%(ext)s") {
+            template = template.replace(".%(ext)s", &format!("{tag_insertion}.%(ext)s"));
+        } else if template.contains("%(title)s") {
+            template = template.replace("%(title)s", &format!("%(title)s{tag_insertion}"));
+        } else {
+            template = format!("{template}{tag_insertion}");
+        }
+    } else if !clip_tag.is_empty() && !template.contains("[Clip") {
+        if template.contains(" [%(id)s]") {
+            template = template.replace(" [%(id)s]", &format!("{clip_tag} [%(id)s]"));
+        } else if template.contains(".%(ext)s") {
+            template = template.replace(".%(ext)s", &format!("{clip_tag}.%(ext)s"));
         }
     }
 
-    base_template.to_string()
+    let stem = sanitize_clean_stem(title);
+    let candidate_file = target_dir.join(format!("{stem} [{quality_tag}]{clip_tag}.{ext}"));
+    let mut collision_detected = candidate_file.exists();
+
+    if !collision_detected && target_dir.exists() {
+        if let Ok(entries) = std::fs::read_dir(target_dir) {
+            let expected_prefix = format!("{stem} [{quality_tag}]{clip_tag}");
+            for entry in entries.flatten() {
+                if let Ok(ft) = entry.file_type() {
+                    if ft.is_file() {
+                        let fname = entry.file_name().to_string_lossy().to_string();
+                        if fname.starts_with(&expected_prefix) && fname.ends_with(&format!(".{ext}")) && !fname.contains('(') {
+                            collision_detected = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if collision_detected {
+        for i in 1..=50 {
+            let numbered_name = format!("{stem} [{quality_tag}]{clip_tag} ({i})");
+            let mut num_collision = false;
+            if let Ok(entries) = std::fs::read_dir(target_dir) {
+                for entry in entries.flatten() {
+                    let fname = entry.file_name().to_string_lossy().to_string();
+                    if fname.starts_with(&numbered_name) && fname.ends_with(&format!(".{ext}")) {
+                        num_collision = true;
+                        break;
+                    }
+                }
+            }
+            if !num_collision {
+                if template.contains(" [%(id)s]") {
+                    return template.replace(" [%(id)s]", &format!(" ({i}) [%(id)s]"));
+                } else if template.contains(".%(ext)s") {
+                    return template.replace(".%(ext)s", &format!(" ({i}).%(ext)s"));
+                } else {
+                    return format!("{template} ({i})");
+                }
+            }
+        }
+    }
+
+    template
 }
 
     let raw_template = filename_template
         .as_deref()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .unwrap_or("%(title)s.%(ext)s");
+        .unwrap_or("%(title)s [%(id)s].%(ext)s");
 
     let template = disambiguate_filename_template(
         &download_dir,
         &title,
         &ext,
         format_label.as_deref(),
+        &format_id,
+        is_audio_only,
+        download_sections.as_deref(),
         raw_template,
     );
 
@@ -1181,6 +1280,7 @@ fn disambiguate_filename_template(
                 "-o",
                 &out_template_str,
                 "--no-playlist",
+                "--force-overwrites",
                 "--no-warnings",
                 "--force-ipv4",
                 "--geo-bypass",

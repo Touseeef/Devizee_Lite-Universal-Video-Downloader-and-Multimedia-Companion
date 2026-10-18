@@ -6,13 +6,9 @@ import {
     ListPlus,
     Loader2,
     Music,
-    Pause,
     Play,
     PlayCircle,
-    RotateCcw,
-    RotateCw,
     Square,
-    Volume2,
 } from "lucide-react";
 import type {
     DownloadRecord,
@@ -21,7 +17,6 @@ import type {
     VideoInfo,
 } from "../../types";
 import type { TranslationKey } from "../../lib/i18n";
-import { WaveformVisualizer } from "../common/WaveformVisualizer";
 import { formatFileSize, parseTimeToSeconds, estimateFormatBytes } from "../../lib/format";
 
 export function PlaylistPanel({
@@ -37,17 +32,7 @@ export function PlaylistPanel({
     onBatchDownload,
     onSingleDownload,
     onPlayVideo,
-    onPreviewAudio,
-    previewingId,
-    isAudioElementPlaying,
-    isLoadingAudioId,
-    previewTime,
-    previewDuration,
-    onSeek,
-    onSeekRelative,
-    onClosePreview,
     history,
-    audioRef,
     activeVideoInfo,
     activeVideoId,
     nowPlaying,
@@ -65,17 +50,7 @@ export function PlaylistPanel({
     onBatchDownload: (items: { entry: PlaylistEntry; preset: string }[]) => void;
     onSingleDownload: (entry: PlaylistEntry, preset: string) => void;
     onPlayVideo: (entry: PlaylistEntry) => void;
-    onPreviewAudio: (url: string, id: string) => void;
-    previewingId: string | null;
-    isAudioElementPlaying: boolean;
-    isLoadingAudioId: string | null;
-    previewTime: number;
-    previewDuration: number;
-    onSeek: (s: number) => void;
-    onSeekRelative: (delta: number) => void;
-    onClosePreview: () => void;
     history: DownloadRecord[];
-    audioRef: React.RefObject<HTMLAudioElement | null>;
     activeVideoInfo?: VideoInfo | null;
     activeVideoId?: string | null;
     nowPlaying?: import("../../types").NowPlaying;
@@ -113,14 +88,6 @@ export function PlaylistPanel({
         }, 200);
     };
 
-    const formatSeconds = (secs: number) => {
-        // W3-6: Guard against NaN/Infinity from live streams or broken durations.
-        // Prevents "NaN:NaN" from rendering in the UI.
-        if (!Number.isFinite(secs) || secs < 0) return "0:00";
-        const m = Math.floor(secs / 60);
-        const s = Math.floor(secs % 60);
-        return `${m}:${s < 10 ? "0" : ""}${s}`;
-    };
 
 
     // ─── W2-10: Full preset system ───
@@ -403,7 +370,6 @@ export function PlaylistPanel({
                     <div className="space-y-2.5 py-1.5">
                         {displayedEntries.map((entry, idx) => {
                             const isSelected = selectedIds.has(entry.id);
-                            const isThisPreviewing = previewingId === entry.id;
                             const isHeroActiveTrack = (activeVideoId ? activeVideoId === entry.id : false) || !!(activeVideoInfo && (activeVideoInfo.id === entry.id || activeVideoInfo.url === entry.url));
                             const entryTask = history.find(
                                 (h) => h.id.startsWith(entry.id) || h.url.includes(entry.id)
@@ -467,8 +433,7 @@ export function PlaylistPanel({
                                             </p>
                                             <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                                                 {(() => {
-                                                    const isPlayingThis = (previewingId === entry.id && isAudioElementPlaying) ||
-                                                        (nowPlaying && nowPlaying.type !== "none" && nowPlaying.state === "playing" && nowPlaying.id === entry.id);
+                                                    const isPlayingThis = Boolean(nowPlaying && nowPlaying.type !== "none" && nowPlaying.state === "playing" && nowPlaying.id === entry.id);
                                                     return isPlayingThis ? (
                                                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded font-mono bg-accent text-white shadow-2xs shrink-0 flex items-center gap-1">
                                                             <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
@@ -650,89 +615,19 @@ export function PlaylistPanel({
                                             <Download size={12} />
                                         </button>
 
-                                        <button
-                                            type="button"
-                                            onClick={() => onPreviewAudio(entry.url, entry.id)}
-                                            className="w-7 h-7 rounded-md bg-surface-2 hover:bg-surface-3 text-accent flex items-center justify-center shrink-0 transition-colors border border-border-subtle shadow-sm"
-                                            title="Listen audio preview"
-                                        >
-                                            {isLoadingAudioId === entry.id ? (
-                                                <Loader2 size={12} className="animate-spin" />
-                                            ) : isThisPreviewing && isAudioElementPlaying ? (
-                                                <Pause size={12} fill="currentColor" />
-                                            ) : (
-                                                <Play size={12} fill="currentColor" />
-                                            )}
-                                        </button>
-                                    </div>
-
-                                    {entryTask &&
-                                        (entryTask.status === "downloading" ||
-                                            entryTask.status === "muxing") && (
-                                            <div className="h-1 bg-surface-2 rounded-full overflow-hidden mt-2 ml-7 mr-1">
-                                                <div
-                                                    className="h-full bg-accent transition-all duration-fast"
-                                                    style={{ width: `${entryTask.percent}%` }}
-                                                />
-                                            </div>
-                                        )}
-
-                                    {isThisPreviewing && !isHeroActiveTrack && (
-                                        <div className="mt-2 pl-8 pr-1 space-y-1.5">
-                                            <div className="flex items-center justify-between text-caption text-secondary font-mono text-[10px]">
-                                                <span className="flex items-center gap-1.5 text-accent font-semibold">
-                                                    <Volume2 size={11} /> Playing Preview
-                                                    <WaveformVisualizer
-                                                        mediaElement={audioRef.current}
-                                                        isPlaying={isAudioElementPlaying}
-                                                    />
-                                                </span>
-                                                <span>
-                                                    {formatSeconds(previewTime)} / {formatSeconds(previewDuration || 0)}
-                                                </span>
-                                            </div>
-                                            <input
-                                                type="range"
-                                                min="0"
-                                                max={previewDuration || 100}
-                                                step="0.5"
-                                                value={previewTime}
-                                                onChange={(e) => onSeek(parseFloat(e.target.value))}
-                                                className="w-full h-0.5 cursor-pointer rounded-full outline-none appearance-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2.5 [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-sm [&::-webkit-slider-thumb]:-mt-1"
-                                                style={{
-                                                    background: `linear-gradient(to right, var(--color-status-info) 0%, var(--color-status-info) ${(previewTime / Math.max(1, previewDuration)) * 100
-                                                        }%, var(--color-surface-2) ${(previewTime / Math.max(1, previewDuration)) * 100
-                                                        }%, var(--color-surface-2) 100%)`,
-                                                }}
-                                            />
-                                            <div className="flex items-center justify-between">
-                                                <div className="flex items-center gap-2">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => onSeekRelative(-5)}
-                                                        className="text-[10px] text-secondary hover:text-primary flex items-center gap-0.5"
-                                                    >
-                                                        <RotateCcw size={9} /> -5s
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => onSeekRelative(5)}
-                                                        className="text-[10px] text-secondary hover:text-primary flex items-center gap-0.5"
-                                                    >
-                                                        +5s <RotateCw size={9} />
-                                                    </button>
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={onClosePreview}
-                                                    className="text-[10px] text-secondary hover:text-status-danger"
-                                                >
-                                                    Close Preview
-                                                </button>
-                                            </div>
                                         </div>
-                                    )}
-                                </div>
+
+                                        {entryTask &&
+                                            (entryTask.status === "downloading" ||
+                                                entryTask.status === "muxing") && (
+                                                <div className="h-1 bg-surface-2 rounded-full overflow-hidden mt-2 ml-7 mr-1">
+                                                    <div
+                                                        className="h-full bg-accent transition-all duration-fast"
+                                                        style={{ width: `${entryTask.percent}%` }}
+                                                    />
+                                                </div>
+                                            )}
+                                    </div>
                             );
                         })}
                     </div>

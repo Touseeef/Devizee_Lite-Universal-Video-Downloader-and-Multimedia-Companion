@@ -1,8 +1,6 @@
 import { useState } from "react";
-import type { RefObject } from "react";
-import { AlertCircle, Download, Film, Layers, Loader2, Music, Pause, Play, RotateCcw, RotateCw, Trash2, Volume2 } from "lucide-react";
+import { AlertCircle, Download, Film, Layers, Music, Play, Trash2 } from "lucide-react";
 import type { FormatOption } from "../../types";
-import { WaveformVisualizer } from "../common/WaveformVisualizer";
 import { formatFileSize, parseTimeToSeconds, estimateFormatBytes } from "../../lib/format";
 
 export type BatchItem = {
@@ -112,22 +110,6 @@ export function BatchQueuePanel({
     onRemoveItem,
     onUpdateItemFormat,
     onPlayVideo,
-    onPreviewAudio,
-    previewingId,
-    isAudioElementPlaying,
-    isLoadingAudioId,
-    previewTime = 0,
-    previewDuration = 0,
-    onSeek,
-    onSeekRelative,
-    onClosePreview,
-    audioRef,
-    formatSeconds = (s: number) => {
-        if (!Number.isFinite(s) || s < 0) return "0:00";
-        const m = Math.floor(s / 60);
-        const sec = Math.floor(s % 60);
-        return `${m}:${sec < 10 ? "0" : ""}${sec}`;
-    },
 }: {
     items: BatchItem[];
     onStartBatchDownload: (items: BatchItem[]) => void;
@@ -135,17 +117,6 @@ export function BatchQueuePanel({
     onRemoveItem: (id: string) => void;
     onUpdateItemFormat: (id: string, format: FormatOption) => void;
     onPlayVideo?: (item: BatchItem) => void;
-    onPreviewAudio?: (url: string, id: string) => void;
-    previewingId?: string | null;
-    isAudioElementPlaying?: boolean;
-    isLoadingAudioId?: string | null;
-    previewTime?: number;
-    previewDuration?: number;
-    onSeek?: (seconds: number) => void;
-    onSeekRelative?: (delta: number) => void;
-    onClosePreview?: () => void;
-    audioRef?: RefObject<HTMLAudioElement | null>;
-    formatSeconds?: (s: number) => string;
 }) {
     const [selectedGlobalPreset, setSelectedGlobalPreset] = useState("1080p");
 
@@ -275,13 +246,10 @@ export function BatchQueuePanel({
             {/* List of Batch Media Items with Big Thumbnails */}
             <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1 custom-scrollbar">
                 {items.map((item, idx) => {
-                    const isThisPreviewing = previewingId === item.id;
-
                     return (
                         <div
                             key={item.id}
-                            className={`flex flex-col p-3 rounded-xl bg-surface-2/40 hover:bg-surface-2 border transition-all ${isThisPreviewing ? "border-accent/60 ring-1 ring-accent/30 shadow-xs" : "border-border-subtle"
-                                }`}
+                            className="flex flex-col p-3 rounded-xl bg-surface-2/40 hover:bg-surface-2 border border-border-subtle transition-all"
                         >
                             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5">
                                 {/* Left: Thumbnail & Index */}
@@ -361,26 +329,6 @@ export function BatchQueuePanel({
 
                                 {/* Right: Audio Preview, Format Dropdown & Delete */}
                                 <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
-                                    {onPreviewAudio && (
-                                        <button
-                                            type="button"
-                                            onClick={() => onPreviewAudio(item.url, item.id)}
-                                            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer border shadow-2xs ${isThisPreviewing && isAudioElementPlaying
-                                                ? "bg-accent text-white border-accent"
-                                                : "bg-surface-1 hover:bg-surface-2 text-accent border-border-subtle"
-                                                }`}
-                                            title="Listen audio preview"
-                                        >
-                                            {isLoadingAudioId === item.id ? (
-                                                <Loader2 size={13} className="animate-spin" />
-                                            ) : isThisPreviewing && isAudioElementPlaying ? (
-                                                <Pause size={13} fill="currentColor" />
-                                            ) : (
-                                                <Play size={13} fill="currentColor" className="ml-0.5" />
-                                            )}
-                                        </button>
-                                    )}
-
                                     <select
                                         value={item.format.label}
                                         onChange={(e) => {
@@ -421,69 +369,6 @@ export function BatchQueuePanel({
                                     </button>
                                 </div>
                             </div>
-
-                            {/* Inline Audio Preview Player Drawer (Matching PlaylistPanel) */}
-                            {isThisPreviewing && (
-                                <div className="mt-3 pt-2.5 border-t border-border-subtle/60 pl-8 pr-1 space-y-1.5 animate-in fade-in duration-fast">
-                                    <div className="flex items-center justify-between text-caption text-secondary font-mono text-[10px]">
-                                        <span className="flex items-center gap-1.5 text-accent font-semibold">
-                                            <Volume2 size={11} className="animate-pulse" />
-                                            <span>Playing Preview</span>
-                                            {audioRef && (
-                                                <WaveformVisualizer
-                                                    mediaElement={audioRef.current}
-                                                    isPlaying={!!isAudioElementPlaying}
-                                                    width={80}
-                                                    height={14}
-                                                />
-                                            )}
-                                        </span>
-                                        <span className="font-bold text-primary">
-                                            {formatSeconds(previewTime)} / {formatSeconds(previewDuration || 0)}
-                                        </span>
-                                    </div>
-
-                                    <input
-                                        type="range"
-                                        min="0"
-                                        max={previewDuration || 100}
-                                        step="0.5"
-                                        value={previewTime}
-                                        onChange={(e) => onSeek?.(parseFloat(e.target.value))}
-                                        className="w-full h-1 cursor-pointer rounded-full outline-none appearance-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2.5 [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-sm [&::-webkit-slider-thumb]:-mt-0.75"
-                                        style={{
-                                            background: `linear-gradient(to right, var(--color-accent) 0%, var(--color-accent) ${(previewTime / Math.max(1, previewDuration)) * 100}%, var(--color-surface-3) ${(previewTime / Math.max(1, previewDuration)) * 100}%, var(--color-surface-3) 100%)`,
-                                        }}
-                                    />
-
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => onSeekRelative?.(-10)}
-                                                className="text-[10px] text-secondary hover:text-primary flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-surface-1 border border-border-subtle cursor-pointer hover:border-accent/30"
-                                            >
-                                                <RotateCcw size={9} /> -10s
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => onSeekRelative?.(10)}
-                                                className="text-[10px] text-secondary hover:text-primary flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-surface-1 border border-border-subtle cursor-pointer hover:border-accent/30"
-                                            >
-                                                +10s <RotateCw size={9} />
-                                            </button>
-                                        </div>
-
-                                        <button
-                                            type="button"
-                                            onClick={onClosePreview}
-                                            className="text-[10px] text-secondary hover:text-status-danger cursor-pointer"
-                                        >
-                                            Dismiss Preview
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
                         </div>
                     );
                 })}
