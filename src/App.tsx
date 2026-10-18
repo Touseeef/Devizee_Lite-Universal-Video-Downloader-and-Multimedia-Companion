@@ -5,7 +5,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AlertCircle, KeyRound, ExternalLink, ShieldAlert, X, Sparkles, Globe, Sliders, Loader2, LogIn, ArrowUp } from "lucide-react";
+import { AlertCircle, Check, KeyRound, ExternalLink, ShieldAlert, X, Sparkles, Globe, Sliders, Loader2, LogIn, ArrowUp } from "lucide-react";
 
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -2138,18 +2138,47 @@ export default function App() {
   };
 
   const [isInAppSigningIn, setIsInAppSigningIn] = useState(false);
+  const [isVerifyingAuth, setIsVerifyingAuth] = useState(false);
+  const [authProbeFeedback, setAuthFeedback] = useState<string | null>(null);
 
   const handleInAppSignIn = async () => {
     if (!url.trim()) return;
     setIsInAppSigningIn(true);
+    setAuthFeedback(null);
     try {
       const detected = await invoke<string | null>("resolve_site_from_url", { url: url.trim() });
       const siteKey = detected || "custom";
       await invoke("open_in_app_login", { site: siteKey, customUrl: url.trim() });
     } catch (err: any) {
       console.error("Failed to open in-app login window:", err);
+      setAuthFeedback(`Failed to open login window: ${err}`);
     } finally {
       setIsInAppSigningIn(false);
+    }
+  };
+
+  const handleFinishAndVerifyAuth = async () => {
+    if (!url.trim()) return;
+    setIsVerifyingAuth(true);
+    setAuthFeedback(null);
+    try {
+      const detected = await invoke<string | null>("resolve_site_from_url", { url: url.trim() });
+      const siteKey = detected || "youtube";
+      const probe = await invoke<{ success: boolean; message: string }>("save_session_cookies", {
+        site: siteKey,
+        probeUrl: url.trim(),
+      });
+      if (probe.success) {
+        setFetchError("");
+        setAuthFeedback(null);
+        analyzeUrl(url.trim());
+      } else {
+        setAuthFeedback(probe.message);
+      }
+    } catch (err: any) {
+      setAuthFeedback(`Error verifying session: ${err}`);
+    } finally {
+      setIsVerifyingAuth(false);
     }
   };
 
@@ -3176,6 +3205,15 @@ export default function App() {
                     Sign In In-App (Recommended)
                   </button>
                   <button
+                    onClick={handleFinishAndVerifyAuth}
+                    disabled={isVerifyingAuth}
+                    className="px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-caption font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                    title="Click after completing sign-in inside the opened window to verify and unlock"
+                  >
+                    {isVerifyingAuth ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                    I'm Done — Verify &amp; Unlock
+                  </button>
+                  <button
                     onClick={() => {
                       setActiveTab("settings");
                       window.dispatchEvent(new CustomEvent("devizee-navigate-settings", { detail: { section: "accounts" } }));
@@ -3216,6 +3254,13 @@ export default function App() {
                     Open in Browser
                   </button>
                 </div>
+
+                {authProbeFeedback && (
+                  <div className="mt-3 p-3 rounded-md bg-amber-500/10 border border-amber-500/25 text-amber-300 text-caption flex items-start gap-2 animate-in fade-in">
+                    <AlertCircle size={15} className="shrink-0 text-amber-400 mt-0.5" />
+                    <span className="leading-relaxed">{authProbeFeedback}</span>
+                  </div>
+                )}
               </div>
             ) : fetchError.startsWith("DRM_PROTECTED:") ? (
               <div className="bg-surface-2 border border-red-500/30 rounded-lg p-5 shadow-lg animate-in fade-in duration-200">

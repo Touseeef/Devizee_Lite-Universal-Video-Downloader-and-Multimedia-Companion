@@ -198,7 +198,7 @@ pub async fn fetch_video_info(
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
     // 35s metadata timeout: allows yt-dlp enough headroom for JS signature extraction, cold starts and network latency
-    let output = run_command_with_timeout(cmd, 35, "yt-dlp metadata fetch")
+    let mut output = run_command_with_timeout(cmd, 35, "yt-dlp metadata fetch")
         .map_err(|e| {
             if e.to_lowercase().contains("timed out") {
                 "TIMEOUT_UNKNOWN: Platform response timed out after 35s. Format options could not be verified.".to_string()
@@ -206,6 +206,53 @@ pub async fn fetch_video_info(
                 e
             }
         })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let err_lower = stderr.to_lowercase();
+
+        // If authenticated cookies were passed but caused rejection (e.g. "The page needs to be reloaded"),
+        // fallback to public inspection to avoid blocking public videos.
+        if !auth_cookie_args.is_empty()
+            && (err_lower.contains("the page needs to be reloaded")
+                || err_lower.contains("401 unauthorized")
+                || err_lower.contains("expired"))
+        {
+            let mut retry_cmd = Command::new(&yt_dlp_path);
+            retry_cmd.args([
+                "--dump-single-json",
+                "--no-playlist",
+                "--skip-download",
+                "--no-warnings",
+                "--force-ipv4",
+                "--geo-bypass",
+                "--socket-timeout",
+                "20",
+                "--retries",
+                "2",
+                "--compat-options",
+                "no-youtube-unavailable-videos",
+                "--extractor-args",
+                "youtube:player_client=web,default;skip=translated_subs,comments",
+                "--js-runtimes",
+                "node",
+            ]);
+            if allow_insecure_ssl == Some(true) {
+                retry_cmd.arg("--no-check-certificates");
+            }
+            retry_cmd.arg("--");
+            retry_cmd.arg(&target_url);
+
+            #[cfg(target_os = "windows")]
+            retry_cmd.creation_flags(0x08000000);
+
+            if let Ok(retry_res) = run_command_with_timeout(retry_cmd, 25, "yt-dlp metadata retry without cookies") {
+                if retry_res.status.success() {
+                    output = retry_res;
+                }
+            }
+        }
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

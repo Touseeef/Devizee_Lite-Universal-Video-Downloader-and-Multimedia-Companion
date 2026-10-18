@@ -875,26 +875,20 @@ pub async fn open_in_app_login(
     .build()
     .map_err(|e| format!("Failed to open login window: {}", e))?;
 
-    // On window close, automatically save cookies to encrypted vault
+    // On window close, automatically save cookies to encrypted vault while window handle is still alive
     let win_for_event = win.clone();
     let site_for_event = site_clone.clone();
     let app_for_event = app_clone.clone();
     win.on_window_event(move |event| {
-        match event {
-            tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
-                let win_clone = win_for_event.clone();
-                let site_clone = site_for_event.clone();
-                let app_clone = app_for_event.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
-                    if let Ok(cookies) = win_clone.cookies() {
-                        let _ = write_netscape_cookies(&site_clone, &cookies);
-                        let status = check_session_status(&site_clone);
-                        let _ = app_clone.emit("auth-session-updated", status);
-                    }
-                });
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+            // Synchronous extraction on CloseRequested ensures the COM interface is still valid
+            if let Ok(cookies) = win_for_event.cookies() {
+                if !cookies.is_empty() {
+                    let _ = write_netscape_cookies(&site_for_event, &cookies);
+                    let status = check_session_status(&site_for_event);
+                    let _ = app_for_event.emit("auth-session-updated", status);
+                }
             }
-            _ => {}
         }
     });
 
@@ -914,22 +908,41 @@ pub async fn save_session_cookies(
         let cookies = win
             .cookies()
             .map_err(|e| format!("Failed to extract cookies from WebView: {}", e))?;
-        let _ = write_netscape_cookies(&clean_site, &cookies)?;
 
-        // Run live probe verification
-        let probe = verify_session_probe(&clean_site, probe_url, &app).await;
-        if probe.success {
-            // Close window only when probe succeeds
-            let _ = win.close();
+        if cookies.is_empty() {
+            return Ok(ProbeResult {
+                success: false,
+                message: "No cookies detected in the sign-in window yet. Please complete login first.".to_string(),
+            });
         }
 
-        let status = check_session_status(&clean_site);
-        let _ = app.emit("auth-session-updated", status);
+        // Write cookies into vault for live verification probe
+        let _ = write_netscape_cookies(&clean_site, &cookies)?;
+
+        // Run live probe verification against the pending URL or default target
+        let probe = verify_session_probe(&clean_site, probe_url, &app).await;
+        if probe.success {
+            // Close window ONLY when probe succeeds
+            let _ = win.close();
+            let status = check_session_status(&clean_site);
+            let _ = app.emit("auth-session-updated", status);
+        } else {
+            // If probe failed (e.g. underage or unverified or page needs reload),
+            // remove the bad vault file so corrupted cookies do not poison future requests
+            let _ = std::fs::remove_file(get_vault_file_path(&clean_site));
+            let status = check_session_status(&clean_site);
+            let _ = app.emit("auth-session-updated", status);
+        }
+
         return Ok(probe);
     }
 
     // Window was not found (user may have already closed it), run probe against vault
     let probe = verify_session_probe(&clean_site, probe_url, &app).await;
+    if !probe.success {
+        // Vault file is bad/expired, remove it
+        let _ = std::fs::remove_file(get_vault_file_path(&clean_site));
+    }
     let status = check_session_status(&clean_site);
     let _ = app.emit("auth-session-updated", status);
     Ok(probe)
