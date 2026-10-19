@@ -172,7 +172,7 @@ pub async fn fetch_video_info(
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
-        "youtube:player_client=web,default;skip=translated_subs,comments",
+        "youtube:player_client=web,mweb,android;skip=translated_subs,comments",
     ]);
 
     if allow_insecure_ssl == Some(true) {
@@ -231,7 +231,7 @@ pub async fn fetch_video_info(
                 "--compat-options",
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
-                "youtube:player_client=web,default;skip=translated_subs,comments",
+                "youtube:player_client=web,mweb,android;skip=translated_subs,comments",
             ]);
             if allow_insecure_ssl == Some(true) {
                 retry_cmd.arg("--no-check-certificates");
@@ -252,16 +252,20 @@ pub async fn fetch_video_info(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let err_lower = stderr.to_lowercase();
+        let full_err_lower = stderr.to_lowercase();
 
         // Check if Chrome/browser cookie database is locked
-        let is_chrome_lock = err_lower.contains("cookie database")
-            || err_lower.contains("could not copy")
-            || err_lower.contains("failed to decrypt with dpapi")
-            || (err_lower.contains("permission denied") && err_lower.contains("cookie"));
+        let is_chrome_lock = full_err_lower.contains("cookie database")
+            || full_err_lower.contains("could not copy")
+            || full_err_lower.contains("failed to decrypt with dpapi")
+            || (full_err_lower.contains("permission denied") && full_err_lower.contains("cookie"));
 
         if cookies_from_browser.is_some() && is_chrome_lock {
             return Err("Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session' in Settings.".to_string());
+        }
+
+        if full_err_lower.contains("http error 429") || full_err_lower.contains("too many requests") {
+            return Err("RATE_LIMITED: YouTube temporarily rate-limited this request (Too Many Requests / Bot check). Sign in via Settings > Accounts & Sessions or try again shortly.".to_string());
         }
 
         let cleaned_error = stderr
@@ -280,13 +284,14 @@ pub async fn fetch_video_info(
             || err_lower.contains("connection timed out")
         {
             return Err("TIMEOUT_UNKNOWN: Platform response timed out after 35s. Format options could not be verified.".to_string());
-        } else if err_lower.contains("sign in to confirm")
+        } else if full_err_lower.contains("sign in to confirm")
+            || full_err_lower.contains("not a bot")
+            || full_err_lower.contains("bot detection")
             || err_lower.contains("login required")
             || err_lower.contains("requires login")
             || err_lower.contains("private video")
             || err_lower.contains("this video is private")
             || err_lower.contains("account login required")
-            || err_lower.contains("not a bot")
             || err_lower.contains("sign in to confirm your age")
             || err_lower.contains("only available to registered users")
             || err_lower.contains("age verification")
@@ -301,10 +306,10 @@ pub async fn fetch_video_info(
                     || url.contains("x.com")
                     || url.contains("coursera.org")))
         {
-            let is_age_issue = err_lower.contains("age-restricted")
-                || err_lower.contains("age restricted")
-                || err_lower.contains("age verification")
-                || err_lower.contains("sign in to confirm your age");
+            let is_age_issue = full_err_lower.contains("age-restricted")
+                || full_err_lower.contains("age restricted")
+                || full_err_lower.contains("age verification")
+                || full_err_lower.contains("sign in to confirm your age");
 
             if !auth_cookie_args.is_empty() {
                 if is_age_issue {
@@ -728,7 +733,7 @@ pub async fn get_video_stream_url(
         "3",
         "--no-warnings",
         "--extractor-args",
-        "youtube:player_client=web,default;skip=translated_subs,comments",
+        "youtube:player_client=web,mweb,android;skip=translated_subs,comments",
     ]);
     let target_url = sanitize_media_url_for_metadata(&url);
     let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&target_url);
@@ -807,7 +812,7 @@ pub async fn fetch_playlist_info(
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
-        "youtube:player_client=web,default;skip=translated_subs,comments",
+        "youtube:player_client=web,mweb,android;skip=translated_subs,comments",
     ]);
     let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&url);
     if !auth_cookie_args.is_empty() {

@@ -2097,6 +2097,8 @@ export default function App() {
       } else if (
         errStr.startsWith("AUTH_REQUIRED:") ||
         errStr.includes("AUTH_REQUIRED") ||
+        errStr.startsWith("RATE_LIMITED:") ||
+        errStr.includes("RATE_LIMITED") ||
         lower.includes("sign in to confirm") ||
         lower.includes("login required") ||
         lower.includes("requires login") ||
@@ -2105,9 +2107,13 @@ export default function App() {
         lower.includes("age-restricted") ||
         lower.includes("age restricted") ||
         lower.includes("sign in to confirm your age") ||
-        lower.includes("age verification")
+        lower.includes("age verification") ||
+        lower.includes("not a bot") ||
+        lower.includes("bot detection") ||
+        lower.includes("too many requests") ||
+        lower.includes("http error 429")
       ) {
-        setFetchError("AUTH_REQUIRED: This video is age-restricted or requires login. Go to Settings > Accounts & Sessions to Sign In.");
+        setFetchError("AUTH_REQUIRED: This video requires account login, age verification, or was temporarily bot-flagged. Go to Settings > Accounts & Sessions to Sign In.");
       } else if (lower.includes("unable to extract") || lower.includes("update extraction engine") || lower.includes("nsig extraction") || lower.includes("js player")) {
         setFetchError("Update extraction engine: video platform format changed. Please update the engine in Settings.");
       } else if (lower.includes("no space") || lower.includes("disk full")) {

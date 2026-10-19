@@ -209,6 +209,12 @@ pub(crate) fn categorize_error(stderr: &str) -> &'static str {
         || lower.contains("this video is private")
     {
         "auth_required"
+    } else if lower.contains("http error 429")
+        || lower.contains("too many requests")
+        || lower.contains("rate-limit")
+        || lower.contains("rate limit")
+    {
+        "rate_limited"
     } else if lower.contains("unable to extract")
         || lower.contains("extractor error")
         || lower.contains("youtube said")
@@ -261,6 +267,7 @@ pub(crate) fn friendly_user_error(error_code: &str) -> &'static str {
         "cookie_locked" => "Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session' in Settings.",
         "auth_required" => "This video requires you to be signed in. Go to Settings > Accounts & Sessions to Sign In.",
         "auth_expired" => "Your session has expired. Please go to Settings > Accounts & Sessions to re-login.",
+        "rate_limited" => "Rate limit or bot check detected. Please sign in via Settings > Accounts & Sessions or wait a short moment.",
         "engine_update_required" => "Update extraction engine: video platform format changed. Please update the engine in Settings.",
         "unavailable" => "This video is unavailable, private, or has been removed by the platform.",
         "network_timeout" => "Network timeout. Please check your internet connection and try again.",
@@ -810,6 +817,8 @@ pub async fn start_download(
         return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
     }
 
+    let url = crate::metadata::sanitize_media_url_for_metadata(&url);
+
     let yt_dlp_path = get_yt_dlp_path(&app)?;
     let ffmpeg_path_opt = get_ffmpeg_path(&app);
 
@@ -1290,9 +1299,9 @@ fn disambiguate_filename_template(
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
                 if attempt > 1 {
-                    "youtube:player_client=web_safari,tv_embedded;skip=translated_subs,comments"
+                    "youtube:player_client=mweb,android,ios;skip=translated_subs,comments"
                 } else {
-                    "youtube:player_client=web,default;skip=translated_subs,comments"
+                    "youtube:player_client=web,mweb,android;skip=translated_subs,comments"
                 },
                 "--js-runtimes",
                 "node",
@@ -1460,9 +1469,14 @@ fn disambiguate_filename_template(
                     }
                 }
             } else {
+                let merge_fmt = match ext.as_str() {
+                    "mkv" => "mkv",
+                    "webm" => "webm",
+                    _ => "mp4",
+                };
                 cmd.args([
                     "--merge-output-format",
-                    &ext,
+                    merge_fmt,
                 ]);
                 if ext == "mp4" {
                     // Step 2: Sort res first so codec preference never forces lower-resolution streams.
@@ -2562,6 +2576,34 @@ fn disambiguate_filename_template(
                 continue;
             }
 
+            let is_bot_or_rate = logs_lower.contains("sign in to confirm you’re not a bot")
+                || logs_lower.contains("sign in to confirm you're not a bot")
+                || logs_lower.contains("not a bot")
+                || logs_lower.contains("bot detection")
+                || logs_lower.contains("http error 429")
+                || logs_lower.contains("too many requests");
+
+            if attempt == 1 && is_bot_or_rate {
+                eprintln!("[Devizee] Bot check or rate limit detected on attempt 1, retrying with mweb,android client fallback...");
+                let _ = app_clone.emit(
+                    "download-progress",
+                    DownloadProgressPayload {
+                        task_id: task_id_clone.clone(),
+                        percent: 0.0,
+                        speed: "Bypassing rate limit / bot check...".to_string(),
+                        eta: "--".to_string(),
+                        status: DownloadStatus::Starting,
+                        error_code: None,
+                        error: None,
+                        file_path: None,
+                        downloaded_bytes: None,
+                        total_bytes: None,
+                        format: None,
+                    },
+                );
+                continue;
+            }
+
             let is_non_retryable = logs_lower.contains("disk full")
                 || logs_lower.contains("no space left on device")
                 || logs_lower.contains("http error 403")
@@ -2569,7 +2611,7 @@ fn disambiguate_filename_template(
                 || logs_lower.contains("private video")
                 || logs_lower.contains("drm protected")
                 || logs_lower.contains("copyright claim")
-                || logs_lower.contains("sign in to confirm")
+                || (logs_lower.contains("sign in to confirm") && !is_bot_or_rate)
                 || logs_lower.contains("login required");
 
             let is_transient_network = logs_lower.contains("timed out")
