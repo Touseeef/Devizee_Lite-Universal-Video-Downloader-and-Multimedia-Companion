@@ -2451,7 +2451,13 @@ export default function App() {
         }
 
         if (isAudio) {
-          return isAudioFormat(h.format);
+          const hFormatLower = h.format.toLowerCase();
+          const hExt = h.file_path ? h.file_path.split('.').pop()?.toLowerCase() : "";
+          const targetExt = ext.toLowerCase();
+          const targetResLower = resTag.toLowerCase();
+          const extMatch = Boolean(hExt && hExt === targetExt);
+          const tagMatch = hFormatLower.includes(targetResLower) || h.title.toLowerCase().includes(`[${targetResLower}]`);
+          return isAudioFormat(h.format) && (extMatch || tagMatch);
         } else {
           const hFormatLower = h.format.toLowerCase();
           const targetResLower = resTag.toLowerCase();

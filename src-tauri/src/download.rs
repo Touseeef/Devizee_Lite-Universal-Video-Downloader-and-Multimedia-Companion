@@ -939,6 +939,7 @@ fn disambiguate_filename_template(
     is_audio_only: bool,
     download_sections: Option<&str>,
     base_template: &str,
+    video_id: &str,
 ) -> String {
     let quality_tag = format_label
         .and_then(|l| {
@@ -1024,20 +1025,46 @@ fn disambiguate_filename_template(
     }
 
     let stem = sanitize_clean_stem(title);
-    let candidate_file = target_dir.join(format!("{stem} [{quality_tag}]{clip_tag}.{ext}"));
-    let mut collision_detected = candidate_file.exists();
+    let mut collision_detected = false;
+    let mut existing_matching_files: Vec<String> = Vec::new();
 
-    if !collision_detected && target_dir.exists() {
+    if target_dir.exists() {
         if let Ok(entries) = std::fs::read_dir(target_dir) {
-            let expected_prefix = format!("{stem} [{quality_tag}]{clip_tag}");
             for entry in entries.flatten() {
                 if let Ok(ft) = entry.file_type() {
                     if ft.is_file() {
                         let fname = entry.file_name().to_string_lossy().to_string();
-                        if fname.starts_with(&expected_prefix) && fname.ends_with(&format!(".{ext}")) && !fname.contains('(') {
-                            collision_detected = true;
-                            break;
+                        let ext_match = entry
+                            .path()
+                            .extension()
+                            .map(|e| e.to_string_lossy().eq_ignore_ascii_case(ext))
+                            .unwrap_or(false);
+                        if !ext_match {
+                            continue;
                         }
+
+                        let video_match = (!video_id.is_empty() && fname.contains(video_id))
+                            || (!stem.is_empty() && (fname.starts_with(&stem) || fname.contains(&stem)));
+                        if !video_match {
+                            continue;
+                        }
+
+                        let quality_match = fname.contains(&format!("[{quality_tag}]"));
+                        if !quality_match {
+                            continue;
+                        }
+
+                        let clip_match = if !clip_tag.is_empty() {
+                            fname.contains(&clip_tag)
+                        } else {
+                            !fname.contains("[Clip")
+                        };
+                        if !clip_match {
+                            continue;
+                        }
+
+                        collision_detected = true;
+                        existing_matching_files.push(fname);
                     }
                 }
             }
@@ -1045,21 +1072,14 @@ fn disambiguate_filename_template(
     }
 
     if collision_detected {
-        for i in 1..=50 {
-            let numbered_name = format!("{stem} [{quality_tag}]{clip_tag} ({i})");
-            let mut num_collision = false;
-            if let Ok(entries) = std::fs::read_dir(target_dir) {
-                for entry in entries.flatten() {
-                    let fname = entry.file_name().to_string_lossy().to_string();
-                    if fname.starts_with(&numbered_name) && fname.ends_with(&format!(".{ext}")) {
-                        num_collision = true;
-                        break;
-                    }
-                }
-            }
-            if !num_collision {
+        for i in 1..=100 {
+            let num_needle = format!(" ({i})");
+            let already_taken = existing_matching_files.iter().any(|f| f.contains(&num_needle));
+            if !already_taken {
                 if template.contains(" [%(id)s]") {
                     return template.replace(" [%(id)s]", &format!(" ({i}) [%(id)s]"));
+                } else if template.contains("[%(id)s]") {
+                    return template.replace("[%(id)s]", &format!(" ({i}) [%(id)s]"));
                 } else if template.contains(".%(ext)s") {
                     return template.replace(".%(ext)s", &format!(" ({i}).%(ext)s"));
                 } else {
@@ -1078,6 +1098,14 @@ fn disambiguate_filename_template(
         .filter(|s| !s.is_empty())
         .unwrap_or("%(title)s [%(id)s].%(ext)s");
 
+    let video_id_from_task = {
+        if let Some(idx) = task_id.rfind('-') {
+            task_id[..idx].to_string()
+        } else {
+            task_id.clone()
+        }
+    };
+
     let template = disambiguate_filename_template(
         &download_dir,
         &title,
@@ -1087,6 +1115,7 @@ fn disambiguate_filename_template(
         is_audio_only,
         download_sections.as_deref(),
         raw_template,
+        &video_id_from_task,
     );
 
     // SEC-7: Block path traversal and reserved device names in the filename template.
@@ -1423,11 +1452,11 @@ fn disambiguate_filename_template(
 
                 if let Some(h) = target_height {
                     format!(
-                        "bestvideo[height<={}]+bestaudio/bestvideo[height<={}]+bestaudio[ext=m4a]/bestvideo+bestaudio",
-                        h, h
+                        "bestvideo[height<={}]+bestaudio/bestvideo[height<={}]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[height<={}]/best",
+                        h, h, h
                     )
                 } else {
-                    "bestvideo+bestaudio/bestvideo[ext=mp4]+bestaudio[ext=m4a]".to_string()
+                    "bestvideo+bestaudio/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best".to_string()
                 }
             } else if format_id.is_empty()
                 || format_id == "best"
@@ -1553,7 +1582,11 @@ fn disambiguate_filename_template(
         if let Some(ref sec) = download_sections {
             let sec_str = sec.trim();
             if !sec_str.is_empty() {
-                cmd.args(["--download-sections", sec_str, "--force-keyframes-at-cuts"]);
+                if !is_audio_only {
+                    cmd.args(["--download-sections", sec_str, "--force-keyframes-at-cuts"]);
+                } else {
+                    cmd.args(["--download-sections", sec_str]);
+                }
             }
         }
 
@@ -2380,22 +2413,44 @@ fn disambiguate_filename_template(
         }
 
         if is_success {
-            if let Some(ref fp) = final_file_path {
-                if !std::path::Path::new(fp).exists() {
-                    if let Ok(entries) = std::fs::read_dir(&download_dir_clone) {
-                        for entry in entries.flatten() {
-                            let p = entry.path();
-                            if p.is_file() {
-                                if let Some(ext_os) = p.extension() {
-                                    let ext_str = ext_os.to_string_lossy();
-                                    if ext_str != "part" && ext_str != "ytdl" && !ext_str.starts_with("temp") {
-                                        if let Ok(meta) = p.metadata() {
-                                            if let Ok(mtime) = meta.modified() {
-                                                if let Ok(elapsed) = mtime.elapsed() {
-                                                    if elapsed.as_secs() < 30 {
-                                                        final_file_path =
-                                                            Some(p.to_string_lossy().to_string());
-                                                        break;
+            let need_fallback = match &final_file_path {
+                Some(fp) => !std::path::Path::new(fp).exists(),
+                None => true,
+            };
+            if need_fallback {
+                let title_stem = sanitize_clean_stem(&title_clone);
+                if let Ok(entries) = std::fs::read_dir(&download_dir_clone) {
+                    let mut best_candidate: Option<(std::path::PathBuf, std::time::Duration)> = None;
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            let fname = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            if let Some(ext_os) = p.extension() {
+                                let ext_str = ext_os.to_string_lossy();
+                                if ext_str.eq_ignore_ascii_case(&ext) {
+                                    let matches_id = !video_id_for_cleanup.is_empty() && fname.contains(&video_id_for_cleanup);
+                                    let matches_title = !title_stem.is_empty() && fname.contains(&title_stem);
+                                    if matches_id || matches_title {
+                                        let clip_match = if is_trimmed {
+                                            fname.contains("[Clip")
+                                        } else {
+                                            !fname.contains("[Clip")
+                                        };
+                                        if clip_match {
+                                            if let Ok(meta) = p.metadata() {
+                                                if let Ok(mtime) = meta.modified() {
+                                                    if let Ok(elapsed) = mtime.elapsed() {
+                                                        if elapsed.as_secs() < 60 {
+                                                            match &best_candidate {
+                                                                Some((_, best_elapsed)) if elapsed < *best_elapsed => {
+                                                                    best_candidate = Some((p.clone(), elapsed));
+                                                                }
+                                                                None => {
+                                                                    best_candidate = Some((p.clone(), elapsed));
+                                                                }
+                                                                _ => {}
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2404,6 +2459,9 @@ fn disambiguate_filename_template(
                                 }
                             }
                         }
+                    }
+                    if let Some((best_p, _)) = best_candidate {
+                        final_file_path = Some(best_p.to_string_lossy().to_string());
                     }
                 }
             }

@@ -172,7 +172,9 @@ pub async fn fetch_video_info(
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
-        "youtube:player_client=web,mweb,android;skip=translated_subs,comments",
+        "youtube:player_client=web,default;skip=translated_subs,comments",
+        "--js-runtimes",
+        "node",
     ]);
 
     if allow_insecure_ssl == Some(true) {
@@ -231,7 +233,9 @@ pub async fn fetch_video_info(
                 "--compat-options",
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
-                "youtube:player_client=web,mweb,android;skip=translated_subs,comments",
+                "youtube:player_client=web,default;skip=translated_subs,comments",
+                "--js-runtimes",
+                "node",
             ]);
             if allow_insecure_ssl == Some(true) {
                 retry_cmd.arg("--no-check-certificates");
@@ -560,7 +564,7 @@ pub async fn fetch_video_info(
         (
             360,
             "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360][vcodec^=avc]+bestaudio[acodec^=mp4a]/bestvideo[height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/bestvideo[width<=360]+bestaudio/best[width<=360]/best",
-            "360p (Data Saver)",
+            "360p",
             "360p",
         ),
         (
@@ -733,7 +737,7 @@ pub async fn get_video_stream_url(
         "3",
         "--no-warnings",
         "--extractor-args",
-        "youtube:player_client=web,mweb,android;skip=translated_subs,comments",
+        "youtube:player_client=web,default;skip=translated_subs,comments",
     ]);
     let target_url = sanitize_media_url_for_metadata(&url);
     let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&target_url);
@@ -812,7 +816,7 @@ pub async fn fetch_playlist_info(
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
-        "youtube:player_client=web,mweb,android;skip=translated_subs,comments",
+        "youtube:player_client=web,default;skip=translated_subs,comments",
     ]);
     let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&url);
     if !auth_cookie_args.is_empty() {

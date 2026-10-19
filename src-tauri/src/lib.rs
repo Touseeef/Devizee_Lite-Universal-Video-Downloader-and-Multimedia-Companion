@@ -608,13 +608,35 @@ fn scan_local_folder(path: String, app: tauri::AppHandle) -> Result<Vec<LocalMed
                         .unwrap_or(0);
 
                     let format_label = if is_vid {
+                        let lower_title = title.to_lowercase();
+                        let res_prefix = if lower_title.contains("[8k]") || lower_title.contains("[4320p]") {
+                            "8K "
+                        } else if lower_title.contains("[4k]") || lower_title.contains("[2160p]") {
+                            "4K "
+                        } else if lower_title.contains("[1440p]") || lower_title.contains("[2k]") {
+                            "1440p "
+                        } else if lower_title.contains("[1080p]") {
+                            "1080p "
+                        } else if lower_title.contains("[720p]") {
+                            "720p "
+                        } else if lower_title.contains("[480p]") {
+                            "480p "
+                        } else if lower_title.contains("[360p]") {
+                            "360p "
+                        } else if lower_title.contains("[240p]") {
+                            "240p "
+                        } else if lower_title.contains("[144p]") {
+                            "144p "
+                        } else {
+                            ""
+                        };
                         match ext.as_str() {
-                            "mov" => "MOV (iPhone/Apple Video)".to_string(),
-                            "mp4" => "MP4 Video".to_string(),
-                            "mkv" => "MKV Video".to_string(),
-                            "webm" => "WebM Video".to_string(),
-                            "avi" => "AVI Video".to_string(),
-                            _ => format!("{} Video", ext.to_uppercase()),
+                            "mov" => format!("{}MOV (Apple Video)", res_prefix),
+                            "mp4" => format!("{}MP4 Video", res_prefix),
+                            "mkv" => format!("{}MKV Video", res_prefix),
+                            "webm" => format!("{}WebM Video", res_prefix),
+                            "avi" => format!("{}AVI Video", res_prefix),
+                            _ => format!("{}{} Video", res_prefix, ext.to_uppercase()),
                         }
                     } else {
                         match ext.as_str() {
