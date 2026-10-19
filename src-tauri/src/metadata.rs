@@ -738,6 +738,8 @@ pub async fn get_video_stream_url(
         "--no-warnings",
         "--extractor-args",
         "youtube:player_client=web,default;skip=translated_subs,comments",
+        "--js-runtimes",
+        "node",
     ]);
     let target_url = sanitize_media_url_for_metadata(&url);
     let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&target_url);
@@ -817,6 +819,8 @@ pub async fn fetch_playlist_info(
         "no-youtube-unavailable-videos",
         "--extractor-args",
         "youtube:player_client=web,default;skip=translated_subs,comments",
+        "--js-runtimes",
+        "node",
     ]);
     let auth_cookie_args = crate::auth::get_authenticated_cookie_args(&url);
     if !auth_cookie_args.is_empty() {
