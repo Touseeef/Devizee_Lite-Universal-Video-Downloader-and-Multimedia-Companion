@@ -102,7 +102,11 @@ pub fn sanitize_media_url_for_metadata(url: &str) -> String {
     if trimmed.contains("youtube.com") || trimmed.contains("youtu.be") {
         let extract_11 = |s: &str| -> Option<String> {
             let clean = s.split(['?', '&', '/', '#']).next().unwrap_or(s).trim();
-            if clean.len() == 11 && clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            if clean.len() == 11
+                && clean
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
                 Some(clean.to_string())
             } else {
                 None
@@ -147,7 +151,9 @@ pub async fn fetch_video_info(
     app: tauri::AppHandle,
 ) -> Result<VideoInfo, String> {
     if !crate::bridge::is_safe_web_url(&url) {
-        return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
+        return Err(
+            "Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string(),
+        );
     }
 
     if is_known_drm_service(&url) {
@@ -246,7 +252,9 @@ pub async fn fetch_video_info(
             #[cfg(target_os = "windows")]
             retry_cmd.creation_flags(0x08000000);
 
-            if let Ok(retry_res) = run_command_with_timeout(retry_cmd, 12, "yt-dlp metadata retry without cookies") {
+            if let Ok(retry_res) =
+                run_command_with_timeout(retry_cmd, 12, "yt-dlp metadata retry without cookies")
+            {
                 if retry_res.status.success() {
                     output = retry_res;
                 }
@@ -268,7 +276,8 @@ pub async fn fetch_video_info(
             return Err("Chrome is locking its cookie database. Close Chrome or disable 'Use Chrome Session' in Settings.".to_string());
         }
 
-        if full_err_lower.contains("http error 429") || full_err_lower.contains("too many requests") {
+        if full_err_lower.contains("http error 429") || full_err_lower.contains("too many requests")
+        {
             return Err("RATE_LIMITED: YouTube temporarily rate-limited this request (Too Many Requests / Bot check). Sign in via Settings > Accounts & Sessions or try again shortly.".to_string());
         }
 
@@ -339,12 +348,18 @@ pub async fn fetch_video_info(
             || err_lower.contains("unavailable")
             || err_lower.contains("this video has been removed")
         {
-            return Err("This video is unavailable, private, or has been removed by the platform.".to_string());
+            return Err(
+                "This video is unavailable, private, or has been removed by the platform."
+                    .to_string(),
+            );
         } else if err_lower.contains("network")
             || err_lower.contains("errno 11001")
             || err_lower.contains("connection refused")
         {
-            return Err("Network connection error. Check your internet connection and try again.".to_string());
+            return Err(
+                "Network connection error. Check your internet connection and try again."
+                    .to_string(),
+            );
         }
 
         // Return a clean single-line error without stack traces
@@ -399,10 +414,16 @@ pub async fn fetch_video_info(
     if let Some(formats_arr) = json_val.get("formats").and_then(|f| f.as_array()) {
         for f in formats_arr {
             let is_audio_stream = f.get("vcodec").and_then(|v| v.as_str()) == Some("none")
-                || (f.get("acodec").and_then(|a| a.as_str()).map(|a| a != "none").unwrap_or(false)
+                || (f
+                    .get("acodec")
+                    .and_then(|a| a.as_str())
+                    .map(|a| a != "none")
+                    .unwrap_or(false)
                     && f.get("height").and_then(|h| h.as_u64()).unwrap_or(0) == 0);
             if is_audio_stream {
-                let sz = f.get("filesize").and_then(|s| s.as_u64())
+                let sz = f
+                    .get("filesize")
+                    .and_then(|s| s.as_u64())
                     .or_else(|| f.get("filesize_approx").and_then(|s| s.as_u64()))
                     .unwrap_or(0);
                 if sz > best_audio_filesize {
@@ -434,11 +455,7 @@ pub async fn fetch_video_info(
             }
 
             // Normalization: for vertical videos (height > width), the resolution tier is width
-            let mut effective_h = if h > 0 && w > 0 && h > w {
-                w
-            } else {
-                h
-            };
+            let mut effective_h = if h > 0 && w > 0 && h > w { w } else { h };
 
             // Handle cinema widescreen formats (e.g. 1920x800 -> 1080p, 2560x1080 -> 1440p, 3840x1600 -> 2160p)
             if w >= 7680 && effective_h >= 3200 {
@@ -481,11 +498,15 @@ pub async fn fetch_video_info(
 
             if tier > 0 {
                 detected_resolutions.insert(tier);
-                let raw_size = f.get("filesize").and_then(|s| s.as_u64())
+                let raw_size = f
+                    .get("filesize")
+                    .and_then(|s| s.as_u64())
                     .or_else(|| f.get("filesize_approx").and_then(|s| s.as_u64()))
                     .unwrap_or(0);
                 if raw_size > 0 {
-                    let total_approx = if vcodec_str.is_some() && f.get("acodec").and_then(|a| a.as_str()) == Some("none") {
+                    let total_approx = if vcodec_str.is_some()
+                        && f.get("acodec").and_then(|a| a.as_str()) == Some("none")
+                    {
                         raw_size + best_audio_filesize
                     } else {
                         raw_size
@@ -502,13 +523,21 @@ pub async fn fetch_video_info(
     // Fallback if raw formats did not report individual stream heights
     if detected_resolutions.is_empty() {
         if let Some(top_h) = json_val.get("height").and_then(|h| h.as_u64()) {
-            let max_tier = if top_h >= 3800 { 4320 }
-                else if top_h >= 2000 { 2160 }
-                else if top_h >= 1300 { 1440 }
-                else if top_h >= 900 { 1080 }
-                else if top_h >= 600 { 720 }
-                else if top_h >= 420 { 480 }
-                else { 360 };
+            let max_tier = if top_h >= 3800 {
+                4320
+            } else if top_h >= 2000 {
+                2160
+            } else if top_h >= 1300 {
+                1440
+            } else if top_h >= 900 {
+                1080
+            } else if top_h >= 600 {
+                720
+            } else if top_h >= 420 {
+                480
+            } else {
+                360
+            };
             for &t in &[4320, 2160, 1440, 1080, 720, 480, 360] {
                 if t <= max_tier {
                     detected_resolutions.insert(t);
@@ -522,49 +551,53 @@ pub async fn fetch_video_info(
         }
     }
 
-    let max_height = detected_resolutions.iter().next_back().copied().unwrap_or(1080);
+    let max_height = detected_resolutions
+        .iter()
+        .next_back()
+        .copied()
+        .unwrap_or(1080);
 
     let standard_tiers: &[(u64, &str, &str, &str)] = &[
         (
             4320,
-            "bestvideo[height<=4320]+bestaudio/bestvideo[width<=4320]+bestaudio/best[height<=4320]/best[width<=4320]/best",
+            "bestvideo[height<=4320][height>=2160]+bestaudio/bestvideo[width<=4320][width>=2160]+bestaudio/best[height<=4320][height>=2160]/best[width<=4320][width>=2160]",
             "8K (4320p Ultra HD)",
             "4320p",
         ),
         (
             2160,
-            "bestvideo[height<=2160]+bestaudio/bestvideo[width<=2160]+bestaudio/best[height<=2160]/best[width<=2160]/best",
+            "bestvideo[height<=2160][height>=1440]+bestaudio/bestvideo[width<=2160][width>=1440]+bestaudio/best[height<=2160][height>=1440]/best[width<=2160][width>=1440]",
             "4K (2160p Ultra HD)",
             "2160p",
         ),
         (
             1440,
-            "bestvideo[height<=1440]+bestaudio/bestvideo[width<=1440]+bestaudio/best[height<=1440]/best[width<=1440]/best",
+            "bestvideo[height<=1440][height>=1080]+bestaudio/bestvideo[width<=1440][width>=1080]+bestaudio/best[height<=1440][height>=1080]/best[width<=1440][width>=1080]",
             "2K (1440p QHD)",
             "1440p",
         ),
         (
             1080,
-            "bestvideo[height<=1080]+bestaudio/bestvideo[width<=1080]+bestaudio/best[height<=1080]/best[width<=1080]/best",
+            "bestvideo[height<=1080][height>=720]+bestaudio/bestvideo[width<=1080][width>=720]+bestaudio/best[height<=1080][height>=720]/best[width<=1080][width>=720]",
             "1080p (Full HD)",
             "1080p",
         ),
         (
             720,
-            "bestvideo[height<=720]+bestaudio/bestvideo[width<=720]+bestaudio/best[height<=720]/best[width<=720]/best",
+            "bestvideo[height<=720][height>=480]+bestaudio/bestvideo[width<=720][width>=480]+bestaudio/best[height<=720][height>=480]/best[width<=720][width>=480]",
             "720p (HD)",
             "720p",
         ),
         (
             480,
-            "bestvideo[height<=480]+bestaudio/bestvideo[width<=480]+bestaudio/best[height<=480]/best[width<=480]/best",
+            "bestvideo[height<=480][height>=360]+bestaudio/bestvideo[width<=480][width>=360]+bestaudio/best[height<=480][height>=360]/best[width<=480][width>=360]",
             "480p (Standard)",
             "480p",
         ),
         (
             360,
             "bestvideo[height<=360]+bestaudio/bestvideo[width<=360]+bestaudio/best[height<=360]/best[width<=360]/best",
-            "360p",
+            "360p (SD)",
             "360p",
         ),
         (
@@ -597,7 +630,11 @@ pub async fn fetch_video_info(
     }
 
     // -- AUDIO FORMATS (Primary + Dropdown) --
-    let approx_audio_size = if best_audio_filesize > 0 { Some(best_audio_filesize) } else { None };
+    let approx_audio_size = if best_audio_filesize > 0 {
+        Some(best_audio_filesize)
+    } else {
+        None
+    };
     audio_formats.push(FormatOption {
         format_id: "bestaudio/best".to_string(),
         label: "MP3 (320 kbps)".to_string(),
@@ -712,7 +749,9 @@ pub async fn get_video_stream_url(
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     if !crate::bridge::is_safe_web_url(&url) {
-        return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
+        return Err(
+            "Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string(),
+        );
     }
     if is_known_drm_service(&url) {
         return Err("DRM_PROTECTED: This platform uses hardware-level DRM encryption (Widevine/PlayReady) and cannot be streamed or downloaded.".to_string());
@@ -797,7 +836,9 @@ pub async fn fetch_playlist_info(
     app: tauri::AppHandle,
 ) -> Result<PlaylistInfo, String> {
     if !crate::bridge::is_safe_web_url(&url) {
-        return Err("Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string());
+        return Err(
+            "Invalid or forbidden URL. Only public HTTP/HTTPS URLs are supported.".to_string(),
+        );
     }
     let yt_dlp_path = get_yt_dlp_path(&app)?;
 
@@ -850,7 +891,9 @@ pub async fn fetch_playlist_info(
             || err_lower.contains("read timeout")
             || err_lower.contains("connection timed out")
         {
-            return Err("Network timeout. Please check your internet connection and try again.".to_string());
+            return Err(
+                "Network timeout. Please check your internet connection and try again.".to_string(),
+            );
         } else if err_lower.contains("sign in to confirm")
             || err_lower.contains("login required")
             || err_lower.contains("requires login")
@@ -900,7 +943,9 @@ pub async fn fetch_playlist_info(
                 .to_string();
             let entry_url = entry["url"].as_str().unwrap_or("").to_string();
 
-            let final_url = if (!entry_url.starts_with("http") || entry_url.is_empty()) && !entry_id.is_empty() {
+            let final_url = if (!entry_url.starts_with("http") || entry_url.is_empty())
+                && !entry_id.is_empty()
+            {
                 format!("https://www.youtube.com/watch?v={}", entry_id)
             } else {
                 entry_url
