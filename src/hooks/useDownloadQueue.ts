@@ -42,6 +42,26 @@ export function useDownloadQueue({
     [history]
   );
 
+  const activeDownloads = useMemo(
+    () => {
+      const running = history.filter(
+        (h) =>
+          h.status === "downloading" ||
+          h.status === "muxing" ||
+          h.status === "trimming" ||
+          h.status === "starting" ||
+          h.status === "verifying"
+      );
+      const queued = history.filter(
+        (h) =>
+          h.status === "queued" ||
+          h.status === "fetching_metadata"
+      );
+      return [...running, ...queued];
+    },
+    [history]
+  );
+
   const handlePauseDownload = async (taskId: string) => {
     userPausedTaskIds.current.add(taskId);
     try {
@@ -194,6 +214,7 @@ export function useDownloadQueue({
     attentionCount,
     completedCount,
     firstActiveDownload,
+    activeDownloads,
     handlePauseDownload,
     handleCancelDownload,
     handlePauseAll,

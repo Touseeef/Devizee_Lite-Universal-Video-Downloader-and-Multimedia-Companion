@@ -2220,6 +2220,9 @@ export default function App() {
   const handleImportTxtLines = async (lines: string[]) => {
     if (lines.length === 0) return;
 
+    // Reset single hero card / previously pasted link preview so batch takes full focus
+    resetInput();
+
     // ─── Bug A: Deduplicate against existing queue and within the import ───
     // Playlists and "RD…" mixes often contain the same video multiple times.
     // Users may also re-import the same .txt. We canonicalize URLs and drop
@@ -2289,6 +2292,9 @@ export default function App() {
 
     setBatchQueueItems((prev) => [...prev, ...newItems]);
     setActiveTab("dashboard");
+    setTimeout(() => {
+      mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    }, 50);
 
     // Fetch video info for each item in the background to show thumbnails and titles
     for (const item of newItems) {
@@ -2332,8 +2338,12 @@ export default function App() {
 
     listen<string[]>("open-batch-urls", (event) => {
       if (event.payload && Array.isArray(event.payload) && event.payload.length > 0) {
+        resetInput();
         handleImportTxtLines(event.payload);
         setActiveTab("dashboard");
+        setTimeout(() => {
+          mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+        }, 50);
       }
     }).then((f) => {
       if (disposed) f();
@@ -2992,6 +3002,7 @@ export default function App() {
     attentionCount,
     completedCount,
     firstActiveDownload,
+    activeDownloads,
     handlePauseDownload,
     handleCancelDownload,
     handlePauseAll,
@@ -3095,6 +3106,7 @@ export default function App() {
           activeCount={activeCount}
           queuedCount={queuedCount}
           activeDownload={firstActiveDownload}
+          activeDownloads={activeDownloads}
           nowPlaying={nowPlaying}
           audioRef={audioRef}
           videoElementRef={videoElementRef}
@@ -3316,6 +3328,32 @@ export default function App() {
             )
           )}
 
+          {/* Batch Links Queue Panel - Placed at the top so user is taken directly to batch */}
+          {batchQueueItems.length > 0 && (
+            <BatchQueuePanel
+              items={batchQueueItems}
+              onStartBatchDownload={handleStartBatchQueue}
+              onClearBatch={() => setBatchQueueItems([])}
+              onRemoveItem={(id) => setBatchQueueItems((prev) => prev.filter((b) => b.id !== id))}
+              onUpdateItemFormat={(id, fmt) =>
+                setBatchQueueItems((prev) =>
+                  prev.map((b) => (b.id === id ? { ...b, format: fmt } : b))
+                )
+              }
+              onPlayVideo={(item) => {
+                const ytMatch = item.url.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/);
+                const realId = ytMatch ? ytMatch[1] : item.id;
+                handlePlayVideo({
+                  id: realId,
+                  url: item.url,
+                  title: item.title,
+                  thumbnail: item.thumbnail,
+                  duration_string: item.duration_string || "",
+                });
+              }}
+            />
+          )}
+
           {/* YouTube Keyword Search Results Grid */}
           {searchResults && (
             <SearchResults
@@ -3406,32 +3444,6 @@ export default function App() {
                 audioPrev,
                 playlistInfo,
                 selectedPlaylistItems,
-              }}
-            />
-          )}
-
-          {/* Batch Links Queue Panel */}
-          {batchQueueItems.length > 0 && (
-            <BatchQueuePanel
-              items={batchQueueItems}
-              onStartBatchDownload={handleStartBatchQueue}
-              onClearBatch={() => setBatchQueueItems([])}
-              onRemoveItem={(id) => setBatchQueueItems((prev) => prev.filter((b) => b.id !== id))}
-              onUpdateItemFormat={(id, fmt) =>
-                setBatchQueueItems((prev) =>
-                  prev.map((b) => (b.id === id ? { ...b, format: fmt } : b))
-                )
-              }
-              onPlayVideo={(item) => {
-                const ytMatch = item.url.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/);
-                const realId = ytMatch ? ytMatch[1] : item.id;
-                handlePlayVideo({
-                  id: realId,
-                  url: item.url,
-                  title: item.title,
-                  thumbnail: item.thumbnail,
-                  duration_string: item.duration_string || "",
-                });
               }}
             />
           )}

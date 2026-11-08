@@ -35,6 +35,7 @@ export function Sidebar({
     activeCount,
     queuedCount: _queuedCount,
     activeDownload,
+    activeDownloads = [],
     nowPlaying,
     audioRef: _audioRef,
     videoElementRef: _videoElementRef,
@@ -58,6 +59,7 @@ export function Sidebar({
     activeCount: number;
     queuedCount: number;
     activeDownload?: DownloadRecord | null;
+    activeDownloads?: DownloadRecord[];
     nowPlaying: NowPlaying;
     audioRef: RefObject<HTMLAudioElement | null>;
     videoElementRef: RefObject<HTMLVideoElement | null>;
@@ -98,8 +100,9 @@ export function Sidebar({
             {/* Branding — drag region */}
             <div
                 data-tauri-drag-region
-                className={`border-b border-border-subtle flex items-center ${collapsed ? "justify-center py-3 flex-col gap-2" : "px-4 py-4 gap-2"
-                    }`}
+                className={`border-b border-border-subtle flex items-center ${
+                    collapsed ? "justify-center py-3 flex-col gap-2.5" : "px-4 py-4 gap-2"
+                }`}
             >
                 <button
                     type="button"
@@ -125,43 +128,58 @@ export function Sidebar({
                     )}
                 </button>
 
-                <div className="flex items-center gap-1 shrink-0">
-                    {onOpenAnnouncements && (
-                        <button
-                            type="button"
-                            onClick={onOpenAnnouncements}
-                            className="relative p-1 rounded-md text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
-                            title={unreadAnnouncementsCount > 0 ? `Announcements & Updates (${unreadAnnouncementsCount} new)` : "Announcements & Updates"}
-                        >
-                            <Bell size={15} />
-                            {unreadAnnouncementsCount > 0 && (
-                                <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-accent ring-2 ring-surface-1 animate-pulse" />
-                            )}
-                        </button>
-                    )}
+                {/* When expanded: show Bell, Help, and Collapse button in a neat row */}
+                {!collapsed ? (
+                    <div className="flex items-center gap-1 shrink-0">
+                        {onOpenAnnouncements && (
+                            <button
+                                type="button"
+                                onClick={onOpenAnnouncements}
+                                className="relative p-1.5 rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
+                                title={unreadAnnouncementsCount > 0 ? `Announcements & Updates (${unreadAnnouncementsCount} new)` : "Announcements & Updates"}
+                            >
+                                <Bell size={15} />
+                                {unreadAnnouncementsCount > 0 && (
+                                    <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent ring-2 ring-surface-1 animate-pulse" />
+                                )}
+                            </button>
+                        )}
 
-                    {onOpenWelcome && (
-                        <button
-                            type="button"
-                            onClick={onOpenWelcome}
-                            className="p-1 rounded-md text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
-                            title="Quick Start Guide & Compatibility"
-                        >
-                            <HelpCircle size={15} />
-                        </button>
-                    )}
+                        {onOpenWelcome && (
+                            <button
+                                type="button"
+                                onClick={onOpenWelcome}
+                                className="p-1.5 rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
+                                title="Quick Start Guide & Compatibility"
+                            >
+                                <HelpCircle size={15} />
+                            </button>
+                        )}
 
-                    {onToggleCollapse && (
+                        {onToggleCollapse && (
+                            <button
+                                type="button"
+                                onClick={onToggleCollapse}
+                                className="p-1.5 rounded-lg text-tertiary hover:text-primary hover:bg-surface-2 transition-colors cursor-pointer"
+                                title="Collapse to Icons Only"
+                            >
+                                <PanelLeftClose size={15} />
+                            </button>
+                        )}
+                    </div>
+                ) : (
+                    /* When collapsed: render the Expand button cleanly centered with no clipping */
+                    onToggleCollapse && (
                         <button
                             type="button"
                             onClick={onToggleCollapse}
-                            className="p-1 rounded-md text-tertiary hover:text-primary hover:bg-surface-2 transition-colors cursor-pointer"
-                            title={collapsed ? "Expand Sidebar" : "Collapse to Icons Only"}
+                            className="w-8 h-8 flex items-center justify-center rounded-lg text-tertiary hover:text-primary hover:bg-surface-2 transition-colors cursor-pointer"
+                            title="Expand Sidebar"
                         >
-                            {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+                            <PanelLeftOpen size={16} />
                         </button>
-                    )}
-                </div>
+                    )
+                )}
             </div>
 
             {/* Navigation (4 Curated Tabs for Devizee Lite) */}
@@ -292,42 +310,125 @@ export function Sidebar({
             )}
 
             {/* Active Download Speedometer Card — ONLY visible when navigated away from Downloads tab */}
-            {activeTab !== "downloads" && activeDownload && (
-                <div
-                    onClick={() => setActiveTab("downloads")}
-                    className={`cursor-pointer transition-all rounded-xl border border-accent/40 bg-accent-subtle/30 hover:bg-accent-subtle/50 ${collapsed ? "mx-2 mb-2 p-2 flex flex-col items-center" : "mx-3 mb-3 p-3 space-y-2"
+            {(() => {
+                const items = activeDownloads.length > 0
+                    ? activeDownloads
+                    : (activeDownload ? [activeDownload] : []);
+                if (activeTab === "downloads" || items.length === 0) return null;
+
+                return (
+                    <div
+                        onClick={() => setActiveTab("downloads")}
+                        className={`cursor-pointer transition-all rounded-xl border border-accent/40 bg-accent-subtle/30 hover:bg-accent-subtle/50 group ${
+                            collapsed ? "mx-2 mb-2 p-2 flex flex-col items-center justify-center relative" : "mx-3 mb-3 p-3 space-y-2.5"
                         }`}
-                    title="Active download in progress — click to view in Downloads"
-                >
-                    <div className="flex items-center justify-between text-caption">
-                        <div className="flex items-center gap-1.5 font-bold text-accent truncate">
-                            <Gauge size={14} className="shrink-0 animate-pulse text-accent" />
-                            {!collapsed && <span className="truncate">{activeDownload.title}</span>}
-                        </div>
-                        {!collapsed && (
-                            <span className="font-mono text-[11px] font-bold text-accent shrink-0">
-                                {activeDownload.percent}%
-                            </span>
+                        title={
+                            items.length === 1
+                                ? `Active download: ${items[0].title} (${items[0].percent}%) — click to view in Downloads`
+                                : `${items.length} downloads in progress — click to view in Downloads`
+                        }
+                    >
+                        {collapsed ? (
+                            <div className="relative flex flex-col items-center justify-center">
+                                <Gauge size={16} className="shrink-0 animate-pulse text-accent" />
+                                {items.length > 1 && (
+                                    <span className="absolute -top-1.5 -right-2 px-1 min-w-[13px] h-3.5 rounded-full bg-accent text-[8.5px] font-bold text-white flex items-center justify-center shadow-xs">
+                                        {items.length > 9 ? "9+" : items.length}
+                                    </span>
+                                )}
+                                <span className="text-[9px] font-mono font-bold text-accent mt-1">
+                                    {items[0].percent}%
+                                </span>
+                            </div>
+                        ) : items.length === 1 ? (
+                            <>
+                                <div className="flex items-center justify-between text-caption">
+                                    <div className="flex items-center gap-1.5 font-bold text-accent truncate">
+                                        <Gauge size={14} className="shrink-0 animate-pulse text-accent" />
+                                        <span className="truncate">{items[0].title}</span>
+                                    </div>
+                                    <span className="font-mono text-[11px] font-bold text-accent shrink-0 ml-1">
+                                        {items[0].percent}%
+                                    </span>
+                                </div>
+
+                                <div className="w-full bg-surface-2 rounded-full h-1.5 overflow-hidden">
+                                    <div
+                                        className="bg-accent h-full transition-all duration-300"
+                                        style={{ width: `${Math.min(100, Math.max(0, items[0].percent))}%` }}
+                                    />
+                                </div>
+
+                                <div className="flex items-center justify-between text-[10px] font-mono text-secondary">
+                                    <span className="font-semibold text-primary">{items[0].speed || (items[0].status === "queued" ? "Queued" : "Downloading...")}</span>
+                                    <span>{items[0].eta || ""}</span>
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <div className="flex items-center justify-between text-caption">
+                                    <div className="flex items-center gap-1.5 font-bold text-accent truncate">
+                                        <Gauge size={14} className="shrink-0 animate-pulse text-accent" />
+                                        <span className="text-[11px] uppercase tracking-wider font-bold">Downloads</span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                        {items[0].speed && (
+                                            <span className="text-[10px] font-mono text-secondary truncate max-w-[75px]">
+                                                {items[0].speed}
+                                            </span>
+                                        )}
+                                        <span className="font-mono text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-accent/20 text-accent">
+                                            {items.length}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-2 pt-0.5">
+                                    {items.slice(0, 3).map((item, idx) => (
+                                        <div key={item.id || idx} className="space-y-1">
+                                            <div className="flex items-center justify-between text-[11px] leading-tight gap-1.5">
+                                                <span className="truncate font-medium text-primary text-[10.5px]" title={item.title}>
+                                                    {item.title}
+                                                </span>
+                                                <span className="font-mono text-[10px] font-bold text-accent shrink-0">
+                                                    {item.status === "queued"
+                                                        ? "Queued"
+                                                        : item.status === "muxing"
+                                                        ? "Muxing"
+                                                        : item.status === "trimming"
+                                                        ? "Trimming"
+                                                        : `${item.percent}%`}
+                                                </span>
+                                            </div>
+                                            <div className="w-full bg-surface-2 rounded-full h-1 overflow-hidden">
+                                                <div
+                                                    className={`h-full transition-all duration-300 ${
+                                                        item.status === "queued" ? "bg-tertiary/40 w-full" : "bg-accent"
+                                                    }`}
+                                                    style={{
+                                                        width: item.status === "queued" ? "100%" : `${Math.min(100, Math.max(0, item.percent))}%`,
+                                                    }}
+                                                />
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                {items.length > 3 && (
+                                    <div className="pt-1 flex items-center justify-between text-[10.5px] text-tertiary border-t border-border-subtle/40">
+                                        <span className="font-semibold text-accent/90 bg-accent/15 px-2 py-0.5 rounded-full text-[9.5px]">
+                                            +{items.length - 3} more
+                                        </span>
+                                        <span className="text-[10px] text-tertiary group-hover:text-primary transition-colors flex items-center gap-0.5">
+                                            View all →
+                                        </span>
+                                    </div>
+                                )}
+                            </>
                         )}
                     </div>
-
-                    {!collapsed && (
-                        <>
-                            <div className="w-full bg-surface-2 rounded-full h-1.5 overflow-hidden">
-                                <div
-                                    className="bg-accent h-full transition-all duration-300"
-                                    style={{ width: `${Math.min(100, Math.max(0, activeDownload.percent))}%` }}
-                                />
-                            </div>
-
-                            <div className="flex items-center justify-between text-[10px] font-mono text-secondary">
-                                <span className="font-semibold text-primary">{activeDownload.speed || "Downloading..."}</span>
-                                <span>{activeDownload.eta || ""}</span>
-                            </div>
-                        </>
-                    )}
-                </div>
-            )}
+                );
+            })()}
 
             {/* Audio Output & Equalizer */}
             <div className={`border-t border-border-subtle ${collapsed ? "p-2 space-y-2" : "px-3 pt-3 pb-2 space-y-2.5"}`}>
@@ -386,8 +487,35 @@ export function Sidebar({
                 </div>
             </div>
 
-            {/* Theme switcher — bottom */}
-            <div className={`border-t border-border-subtle/50 ${collapsed ? "p-2" : "px-3 pb-3 pt-2"}`}>
+            {/* Bottom section: quick actions in collapsed mode + Theme switcher */}
+            <div className={`border-t border-border-subtle/50 ${collapsed ? "p-2 space-y-2 flex flex-col items-center" : "px-3 pb-3 pt-2"}`}>
+                {collapsed && (
+                    <div className="flex flex-col items-center gap-1 w-full pb-1 border-b border-border-subtle/40">
+                        {onOpenAnnouncements && (
+                            <button
+                                type="button"
+                                onClick={onOpenAnnouncements}
+                                className="relative w-8 h-8 flex items-center justify-center rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
+                                title={unreadAnnouncementsCount > 0 ? `Announcements & Updates (${unreadAnnouncementsCount} new)` : "Announcements & Updates"}
+                            >
+                                <Bell size={15} />
+                                {unreadAnnouncementsCount > 0 && (
+                                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-accent ring-2 ring-surface-1 animate-pulse" />
+                                )}
+                            </button>
+                        )}
+                        {onOpenWelcome && (
+                            <button
+                                type="button"
+                                onClick={onOpenWelcome}
+                                className="w-8 h-8 flex items-center justify-center rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
+                                title="Quick Start Guide & Compatibility"
+                            >
+                                <HelpCircle size={15} />
+                            </button>
+                        )}
+                    </div>
+                )}
                 {!collapsed && (
                     <div className="text-[10px] uppercase text-tertiary font-semibold tracking-wider px-1 mb-1.5">
                         Theme
