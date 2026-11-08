@@ -374,6 +374,7 @@ pub struct AppState {
     // CPU/disk thrashing when the user queues dozens of downloads rapidly.
     // Hardcoded to 3 for Wave 1. Dynamic configuration comes in Wave 2.
     pub download_semaphore: std::sync::Arc<tokio::sync::Semaphore>,
+    pub active_task_logs: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>>,
 }
 
 /// F-10: Verify a PID still belongs to one of our known sidecar binaries
@@ -942,6 +943,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();
+                let _ = win.unminimize();
                 let _ = win.set_focus();
             }
             let mut iter = argv.iter();
@@ -953,6 +955,12 @@ pub fn run() {
                         } else {
                             eprintln!("[Devizee] Rejected unsafe CLI --url parameter");
                         }
+                    }
+                } else if arg == "devizee://wake" || arg == "streamgrab://wake" || arg.starts_with("devizee://wake") || arg.starts_with("streamgrab://wake") {
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.show();
+                        let _ = win.unminimize();
+                        let _ = win.set_focus();
                     }
                 } else if arg.starts_with("streamgrab://download?url=") || arg.starts_with("devizee://download?url=") {
                     // F-27: hardened deep-link validation.
@@ -1040,6 +1048,9 @@ pub fn run() {
                 // F-09: 3 concurrent yt-dlp processes maximum.
                 // Wave 2 will read this from user settings.
                 download_semaphore: std::sync::Arc::new(tokio::sync::Semaphore::new(3)),
+                active_task_logs: std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::HashMap::new(),
+                )),
             });
 
             // ─── SC-1: Sleep / hibernate detection ───
@@ -1354,6 +1365,10 @@ pub fn run() {
             auth::get_all_sessions,
             auth::clear_session,
             auth::resolve_site_from_url,
+            download::get_task_log,
+            bridge::get_bridge_token,
+            bridge::get_paired_extension,
+            bridge::reset_extension_pairing,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

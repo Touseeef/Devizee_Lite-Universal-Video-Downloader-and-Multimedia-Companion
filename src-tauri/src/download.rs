@@ -532,6 +532,95 @@ pub(crate) fn log_download_error(
     }
 }
 
+pub(crate) fn append_task_log_entry(app: &tauri::AppHandle, task_id: &str, line: &str) {
+    let sanitized = sanitize_stderr_for_logging(line);
+    if let Some(state) = app.try_state::<crate::AppState>() {
+        if let Ok(mut logs_map) = state.active_task_logs.lock() {
+            if let Some(list) = logs_map.get_mut(task_id) {
+                if list.len() < 1000 {
+                    list.push(sanitized);
+                }
+            } else {
+                let mut list = Vec::new();
+                list.push(sanitized);
+                logs_map.insert(task_id.to_string(), list);
+            }
+        }
+    }
+}
+
+pub(crate) fn flush_task_log_to_disk(app: &tauri::AppHandle, task_id: &str) {
+    if !task_id.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+        return;
+    }
+    if let Ok(app_dir) = app.path().app_local_data_dir() {
+        let task_logs_dir = app_dir.join("logs").join("tasks");
+        let _ = std::fs::create_dir_all(&task_logs_dir);
+        let log_file = task_logs_dir.join(format!("{}.log", task_id));
+
+        let lines_to_write = if let Some(state) = app.try_state::<crate::AppState>() {
+            if let Ok(mut logs_map) = state.active_task_logs.lock() {
+                logs_map.remove(task_id)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(lines) = lines_to_write {
+            let content = lines.join("\n");
+            let _ = std::fs::write(log_file, content);
+        }
+    }
+}
+
+/// Retrieves the sanitized terminal log for a task (active or completed)
+#[tauri::command]
+pub fn get_task_log(app: tauri::AppHandle, task_id: String) -> Result<String, String> {
+    if !task_id.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+        return Err("Invalid task ID".to_string());
+    }
+    // 1. Check live in-memory logs
+    if let Some(state) = app.try_state::<crate::AppState>() {
+        if let Ok(logs_map) = state.active_task_logs.lock() {
+            if let Some(lines) = logs_map.get(&task_id) {
+                if !lines.is_empty() {
+                    return Ok(lines.join("\n"));
+                }
+            }
+        }
+    }
+
+    // 2. Check per-task disk log
+    if let Ok(app_dir) = app.path().app_local_data_dir() {
+        let task_log = app_dir.join("logs").join("tasks").join(format!("{}.log", task_id));
+        if task_log.exists() {
+            if let Ok(content) = std::fs::read_to_string(&task_log) {
+                if !content.trim().is_empty() {
+                    return Ok(content);
+                }
+            }
+        }
+
+        // 3. Fallback: check downloads.log
+        let main_log = app_dir.join("logs").join("downloads.log");
+        if main_log.exists() {
+            if let Ok(content) = std::fs::read_to_string(&main_log) {
+                let marker = format!("Task: {}", task_id);
+                let sections: Vec<&str> = content.split("----------------------------------------").collect();
+                for sec in sections.iter().rev() {
+                    if sec.contains(&marker) {
+                        return Ok(sec.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    Ok("No log entries recorded for this task yet.".to_string())
+}
+
 // ─── W3-2: Disk space pre-flight ───
 // Query free bytes on the volume containing the given path. Uses the
 // widest-available Windows API. Returns None on non-Windows or if the
@@ -1667,7 +1756,22 @@ pub async fn start_download(
             // / --batch-file can still be weaponised. Use a strict allowlist.
             // Value-flag pairs (e.g. "--retries 3") must appear consecutively; the value
             // following a known value-flag is admitted verbatim but is bounded to 256 chars.
-            if let Some(ref flags) = custom_flags {
+            let mut resolved_flags = custom_flags.clone().unwrap_or_default();
+            if let Some(state) = app_clone.try_state::<AppState>() {
+                if let Ok(conn) = state.db_conn.lock() {
+                    let settings = db::get_all_settings(&conn).unwrap_or_default();
+                    if settings.get("enable_sponsorblock").map(|v| v == "true").unwrap_or(false) {
+                        if !resolved_flags.contains("--sponsorblock-remove") {
+                            if !resolved_flags.is_empty() {
+                                resolved_flags.push(' ');
+                            }
+                            resolved_flags.push_str("--sponsorblock-remove all");
+                        }
+                    }
+                }
+            }
+
+            if !resolved_flags.trim().is_empty() {
                 // Flags that stand alone (no following value)
                 // F-21: removed --no-check-certificates. It enables MITM by any
                 // network attacker. If a user has a legitimate need (self-signed
@@ -1696,9 +1800,11 @@ pub async fn start_download(
                     "--source-address",
                     "--sleep-interval",
                     "--max-sleep-interval",
+                    "--sponsorblock-remove",
+                    "--sponsorblock-mark",
                 ];
 
-                let tokens: Vec<&str> = flags.split_whitespace().collect();
+                let tokens: Vec<&str> = resolved_flags.split_whitespace().collect();
                 let mut i = 0;
                 while i < tokens.len() {
                     let tok = tokens[i];
@@ -1836,6 +1942,12 @@ pub async fn start_download(
             #[cfg(target_os = "windows")]
             assign_child_to_job(&child);
 
+            append_task_log_entry(
+                &app_clone,
+                &task_id_clone,
+                &format!("[INIT] Task spawned (PID: {}). Target: {}", pid, sanitize_url_for_logging(&url_clone)),
+            );
+
             let _ = app_clone.emit(
                 "download-progress",
                 DownloadProgressPayload {
@@ -1965,6 +2077,9 @@ pub async fn start_download(
                             }
                         }
 
+                        append_task_log_entry(&watchdog_app, &watchdog_task_id, "[ERROR] Stalled — no data received for 45 seconds.");
+                        flush_task_log_to_disk(&watchdog_app, &watchdog_task_id);
+
                         return;
                     }
                 }
@@ -1973,6 +2088,8 @@ pub async fn start_download(
             let stderr = child.stderr.take().unwrap();
             let error_logs = Arc::new(Mutex::new(Vec::new()));
             let error_logs_clone = error_logs.clone();
+            let app_stderr = app_clone.clone();
+            let task_id_stderr = task_id_clone.clone();
             std::thread::spawn(move || {
                 // W3-7: Cap stderr accumulation. A chatty yt-dlp error loop can
                 // emit thousands of warning lines on long downloads, previously
@@ -1998,6 +2115,7 @@ pub async fn start_download(
                                 let line = String::from_utf8_lossy(&line_buf).trim().to_string();
                                 line_buf.clear();
                                 if !line.is_empty() {
+                                    append_task_log_entry(&app_stderr, &task_id_stderr, &line);
                                     if line.contains("Postprocessing")
                                         || line.contains("ExtractAudio")
                                         || line.contains("Merger")
@@ -2063,6 +2181,10 @@ pub async fn start_download(
                     }
                     let line = String::from_utf8_lossy(&buf).trim_end().to_string();
                     buf.clear();
+
+                    if !line.is_empty() && !line.starts_with("DEVIZEE_PROGRESS:") {
+                        append_task_log_entry(&app_clone, &task_id_clone, &line);
+                    }
 
                     if line.contains("Merging formats into")
                         || line.contains("Postprocessing")
@@ -2686,6 +2808,9 @@ pub async fn start_download(
                 if job_temp_dir_for_thread.exists() {
                     let _ = std::fs::remove_dir_all(&job_temp_dir_for_thread);
                 }
+
+                append_task_log_entry(&app_clone, &task_id_clone, "[COMPLETE] Download and postprocessing finished successfully.");
+                flush_task_log_to_disk(&app_clone, &task_id_clone);
                 break;
             } else {
                 let logs = error_logs.lock().unwrap().join("\n");
@@ -2829,6 +2954,8 @@ pub async fn start_download(
                 };
 
                 log_download_error(&app_clone, &task_id_clone, &url_clone, error_code, &logs);
+                append_task_log_entry(&app_clone, &task_id_clone, &format!("[ERROR] {}: {}", error_code, user_error_msg));
+                flush_task_log_to_disk(&app_clone, &task_id_clone);
 
                 let _ = app_clone.emit(
                     "download-progress",

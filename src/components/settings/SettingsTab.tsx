@@ -289,9 +289,45 @@ export function SettingsTab({
         }
     };
 
+    const [pairedExtension, setPairedExtension] = useState<string | null>(null);
+    const [bridgeToken, setBridgeToken] = useState<string>("");
+    const [tokenCopied, setTokenCopied] = useState<boolean>(false);
+
+    const loadBridgeInfo = async () => {
+        try {
+            const token = await invoke<string>("get_bridge_token");
+            setBridgeToken(token);
+            const paired = await invoke<string | null>("get_paired_extension");
+            setPairedExtension(paired);
+        } catch (e) {
+            console.error("Failed to load bridge info:", e);
+        }
+    };
+
+    const handleResetPairing = async () => {
+        try {
+            await invoke("reset_extension_pairing");
+            setPairedExtension(null);
+        } catch (e) {
+            console.error("Failed to reset pairing:", e);
+        }
+    };
+
+    const handleCopyBridgeToken = async () => {
+        if (!bridgeToken) return;
+        try {
+            await navigator.clipboard.writeText(bridgeToken);
+            setTokenCopied(true);
+            setTimeout(() => setTokenCopied(false), 2000);
+        } catch (e) {
+            console.error("Copy failed:", e);
+        }
+    };
+
     useEffect(() => {
         if (activeSection === "advanced") {
             handleFetchEngineInfo();
+            loadBridgeInfo();
         }
     }, [activeSection]);
 
@@ -932,6 +968,16 @@ export function SettingsTab({
                             />
                         </>
                     )}
+
+                    <SettingToggle
+                        title="Skip Sponsor Segments (SponsorBlock)"
+                        desc="Automatically remove sponsored segments, self-promotions, and intros from downloaded YouTube videos using Ajay's SponsorBlock database"
+                        checked={settings.enableSponsorBlock ?? false}
+                        onChange={(v) => {
+                            updateSetting("enableSponsorBlock", v);
+                            invoke("save_db_setting", { key: "enable_sponsorblock", value: v ? "true" : "false" }).catch(() => {});
+                        }}
+                    />
                 </SettingsSection>
             )}
 
@@ -1768,6 +1814,48 @@ export function SettingsTab({
                                 <span>{engineStatusMessage}</span>
                             </div>
                         )}
+                    </SettingsSection>
+
+                    {/* Companion Extension Security & Pairing */}
+                    <SettingsSection title="Companion Extension Security & Loopback Bridge" icon={<Shield size={16} />}>
+                        <SettingRow
+                            title="Paired Companion Extension"
+                            desc="Devizee uses Trust-On-First-Use (TOFU) pairing to ensure only your authorized browser extension can send download commands over local loopback port 42421."
+                        >
+                            <div className="flex items-center gap-2">
+                                <span className="font-mono text-xs px-2.5 py-1 rounded bg-surface-2 text-primary border border-border-subtle truncate max-w-xs">
+                                    {pairedExtension || "Auto-binding on first extension action"}
+                                </span>
+                                {pairedExtension && (
+                                    <button
+                                        type="button"
+                                        onClick={handleResetPairing}
+                                        className="px-2.5 py-1 text-xs font-semibold rounded bg-status-danger/10 text-status-danger hover:bg-status-danger/20 transition-colors cursor-pointer"
+                                    >
+                                        Reset Pairing
+                                    </button>
+                                )}
+                            </div>
+                        </SettingRow>
+
+                        <SettingRow
+                            title="Local Bridge Secret Token"
+                            desc="Constant-time verified 256-bit token stored in LocalAppData for zero-config extension authentication."
+                        >
+                            <div className="flex items-center gap-2">
+                                <span className="font-mono text-xs px-2.5 py-1 rounded bg-surface-2 text-secondary border border-border-subtle truncate max-w-xs">
+                                    {bridgeToken ? `${bridgeToken.slice(0, 10)}••••••••${bridgeToken.slice(-6)}` : "Loading..."}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={handleCopyBridgeToken}
+                                    className="px-2.5 py-1 text-xs font-semibold rounded bg-surface-2 text-primary hover:bg-hover border border-border-subtle transition-colors flex items-center gap-1 cursor-pointer"
+                                >
+                                    {tokenCopied ? <Check size={12} className="text-status-success" /> : <Copy size={12} />}
+                                    <span>{tokenCopied ? "Copied" : "Copy"}</span>
+                                </button>
+                            </div>
+                        </SettingRow>
                     </SettingsSection>
                 </div>
             )}

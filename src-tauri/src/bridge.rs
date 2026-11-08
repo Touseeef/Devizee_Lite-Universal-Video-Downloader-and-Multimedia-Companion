@@ -299,14 +299,47 @@ fn handle_bridge_connection(
         return;
     }
 
-    // AUTHENTICATION:
-    // Authenticated if valid extension origin OR constant-time verified per-install secret token
+    // AUTHENTICATION & EXTENSION PAIRING:
+    // 1. Secret Token Authentication (constant-time comparison)
     let is_authenticated_token = match token_header.as_deref() {
         Some(t) => constant_time_eq(t, expected_token),
         None => false,
     };
 
-    let is_authorized = is_extension_origin || is_authenticated_token;
+    // 2. Extension Origin Pairing Check (Trust-On-First-Use)
+    // Prevents rogue third-party extensions from triggering unauthorized actions.
+    let is_paired_extension = if let Some(ref o) = origin {
+        if is_extension_origin {
+            if let Some(state) = app.try_state::<crate::AppState>() {
+                if let Ok(conn) = state.db_conn.lock() {
+                    let settings = crate::db::get_all_settings(&conn).unwrap_or_default();
+                    if let Some(paired) = settings.get("paired_extension") {
+                        if !paired.trim().is_empty() {
+                            paired.trim() == o.trim()
+                        } else {
+                            // First extension connection: auto-bind and persist
+                            let _ = crate::db::save_setting(&conn, "paired_extension", o.trim());
+                            true
+                        }
+                    } else {
+                        // First connection: auto-bind and persist
+                        let _ = crate::db::save_setting(&conn, "paired_extension", o.trim());
+                        true
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    let is_authorized = is_authenticated_token || is_paired_extension;
 
     // CORS Headers: Never wildcard. Only echo verified extension origin when present.
     let cors_headers = if let Some(ref o) = origin {
@@ -628,4 +661,39 @@ fn handle_bridge_connection(
     );
     let _ = stream.write_all(resp.as_bytes());
     let _ = stream.flush();
+}
+
+/// Returns the current local loopback bridge token for extension pairing
+#[tauri::command]
+pub fn get_bridge_token(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(get_or_create_bridge_token(&app))
+}
+
+/// Returns the currently paired browser extension origin (if any)
+#[tauri::command]
+pub fn get_paired_extension(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    if let Some(state) = app.try_state::<crate::AppState>() {
+        if let Ok(conn) = state.db_conn.lock() {
+            let settings = crate::db::get_all_settings(&conn).unwrap_or_default();
+            if let Some(paired) = settings.get("paired_extension") {
+                if !paired.trim().is_empty() {
+                    return Ok(Some(paired.trim().to_string()));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Resets extension pairing so a new browser extension or reinstalled profile can pair
+#[tauri::command]
+pub fn reset_extension_pairing(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(state) = app.try_state::<crate::AppState>() {
+        if let Ok(conn) = state.db_conn.lock() {
+            crate::db::save_setting(&conn, "paired_extension", "")
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+    }
+    Err("Database unavailable".to_string())
 }

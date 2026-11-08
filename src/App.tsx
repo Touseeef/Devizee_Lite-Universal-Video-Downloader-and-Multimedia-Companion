@@ -482,6 +482,7 @@ export default function App() {
       autoClearDays: 30,
       // Advanced
       customFlags: "",
+      enableSponsorBlock: false,
       logLevel: "info",
       downloadSubtitles: false,
       subtitleLanguages: "en.*,en",

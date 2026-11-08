@@ -16,10 +16,12 @@ import {
     PlayCircle,
     RefreshCw,
     RotateCcw,
+    Terminal,
     Trash2,
     X,
     XCircle,
 } from "lucide-react";
+import { TaskLogModal } from "./TaskLogModal";
 import type { DownloadRecord } from "../../types";
 import { STATUS_DISPLAY, ERROR_MESSAGES } from "../../status";
 import { formatFileSize } from "../../lib/format";
@@ -79,6 +81,7 @@ export const HistoryItem = React.memo(function HistoryItem({
     const [menuOpen, setMenuOpen] = useState(false);
     const [copied, setCopied] = useState(false);
     const [contextMenuPos, setContextMenuPos] = useState<{ x: number; y: number } | null>(null);
+    const [showLogModal, setShowLogModal] = useState(false);
 
     const ytId = extractYtId(record.url, record.id);
     const thumbUrl = ytId
@@ -462,6 +465,17 @@ export const HistoryItem = React.memo(function HistoryItem({
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 setMenuOpen(false);
+                                                setShowLogModal(true);
+                                            }}
+                                            className="w-full text-left px-2.5 py-1.5 text-caption font-semibold text-primary hover:bg-surface-2 rounded-lg flex items-center gap-2 cursor-pointer"
+                                        >
+                                            <Terminal size={13} className="text-secondary" /> View Execution Log
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setMenuOpen(false);
                                                 onRemove();
                                             }}
                                             className="w-full text-left px-2.5 py-1.5 text-caption font-semibold text-primary hover:bg-surface-2 rounded-lg flex items-center gap-2 cursor-pointer"
@@ -603,6 +617,18 @@ export const HistoryItem = React.memo(function HistoryItem({
                     <button
                         type="button"
                         onClick={() => {
+                            setShowLogModal(true);
+                            setContextMenuPos(null);
+                        }}
+                        className="w-full text-left px-3 py-1.5 rounded-lg text-caption font-semibold text-secondary hover:text-primary hover:bg-surface-2 flex items-center gap-2.5 cursor-pointer"
+                    >
+                        <Terminal size={14} className="text-secondary" />
+                        <span>View Execution Log</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => {
                             onRemove();
                             setContextMenuPos(null);
                         }}
@@ -627,6 +653,14 @@ export const HistoryItem = React.memo(function HistoryItem({
                     )}
                 </div>
             )}
+
+            <TaskLogModal
+                taskId={record.id}
+                title={record.title}
+                isOpen={showLogModal}
+                onClose={() => setShowLogModal(false)}
+                isActive={record.status === "downloading" || record.status === "muxing" || record.status === "starting"}
+            />
         </div>
     );
 });
