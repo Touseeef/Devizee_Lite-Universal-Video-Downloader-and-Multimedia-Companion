@@ -986,7 +986,7 @@ export function VideoCard({
                                             );
                                         })}
 
-                                        {/* Dropdown for extra non-standard resolutions if probed */}
+                                        {/* Probed resolutions outside primary presets (e.g. 240p, 144p) rendered as uniform pills */}
                                         {hasProbedFormats && (() => {
                                             const matchedFormatIds = new Set(
                                                 VIDEO_PRESET_RESOLUTIONS
@@ -998,39 +998,38 @@ export function VideoCard({
                                                 (f) => !matchedFormatIds.has(f.format_id)
                                             );
                                             if (extraFormats.length === 0) return null;
-                                            const isDropdownSelected = !selectedFormat?.is_audio_only &&
-                                                extraFormats.some((x) => x.format_id === selectedFormat?.format_id);
 
-                                            return (
-                                                <select
-                                                    value={isDropdownSelected ? selectedFormat?.format_id : ""}
-                                                    onChange={(e) => {
-                                                        const f = extraFormats.find((x) => x.format_id === e.target.value);
-                                                        if (f) {
+                                            return extraFormats.map((f) => {
+                                                const est = formatEstimatedSize(f, videoInfo.duration);
+                                                const isSelected = !isAudioSelected && selectedFormat?.format_id === f.format_id;
+
+                                                return (
+                                                    <button
+                                                        key={f.format_id + f.label}
+                                                        type="button"
+                                                        onClick={() => {
                                                             setSelectedFormat({
                                                                 ...f,
                                                                 ext: "mp4",
                                                                 label: f.label,
                                                             });
-                                                        }
-                                                    }}
-                                                    className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-medium outline-none cursor-pointer border whitespace-nowrap ${
-                                                        isDropdownSelected
-                                                            ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold"
-                                                            : "bg-surface-2 text-primary border-border-subtle hover:border-accent/40"
-                                                    }`}
-                                                    title="Select more video resolutions"
-                                                >
-                                                    {extraFormats.map((f) => {
-                                                        const est = formatEstimatedSize(f, videoInfo.duration);
-                                                        return (
-                                                            <option key={f.format_id + f.label} value={f.format_id} className="bg-surface-1 text-primary">
-                                                                {f.label}{est ? ` (${est})` : ""}
-                                                            </option>
-                                                        );
-                                                    })}
-                                                </select>
-                                            );
+                                                        }}
+                                                        className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-caption font-semibold transition-all border whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                                                            isSelected
+                                                                ? "bg-accent/15 text-accent border-accent ring-2 ring-accent/40 font-bold shadow-xs"
+                                                                : "bg-surface-2 text-primary border-border-subtle hover:border-accent/40 hover:bg-surface-3"
+                                                        }`}
+                                                        title={`Download video in ${f.label} as MP4${est ? ` (${est})` : ""}`}
+                                                    >
+                                                        <span>{f.label}</span>
+                                                        {est && (
+                                                            <span className="text-[10px] opacity-75 font-normal font-mono">
+                                                                {est}
+                                                            </span>
+                                                        )}
+                                                    </button>
+                                                );
+                                            });
                                         })()}
                                     </>
                                 );

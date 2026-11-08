@@ -54,7 +54,7 @@ export function StatCard({
             className={`text-left w-full rounded-xl overflow-hidden transition-all duration-200 active:scale-[0.99] flex flex-col border cursor-pointer relative ${
                 active
                     ? "border-accent ring-2 ring-accent shadow-raised shadow-accent/20 scale-[1.015]"
-                    : "border-border-subtle bg-surface-1 hover:border-border-strong hover:shadow-raised"
+                    : "border-slate-300 dark:border-border-subtle bg-surface-1 hover:border-slate-400 dark:hover:border-border-strong shadow-xs hover:shadow-sm"
             }`}
         >
             {/* Top Color Banner */}

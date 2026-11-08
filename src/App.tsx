@@ -3067,7 +3067,7 @@ export default function App() {
       h => h.status === "queued" || h.status === "fetching_metadata"
     ),
     attention: history.filter(
-      h => h.status === "error" || h.status === "interrupted"
+      h => h.status === "error" || h.status === "interrupted" || h.status === "missing"
     ),
     completed: history.filter(h => h.status === "completed"),
   };

@@ -185,7 +185,7 @@ export const PlayerScrubber = React.memo(function PlayerScrubber({
             return (
                 <div
                     key={i}
-                    className="absolute top-0 bottom-0 bg-neutral-300 dark:bg-white/25 rounded-full pointer-events-none"
+                    className="absolute top-0 bottom-0 bg-slate-400/50 dark:bg-white/25 rounded-full pointer-events-none"
                     style={{ left: `${startPct}%`, width: `${widthPct}%` }}
                 />
             );
@@ -261,7 +261,7 @@ export const PlayerScrubber = React.memo(function PlayerScrubber({
                 className="group relative w-full h-5 flex items-center cursor-pointer touch-none"
             >
                 {/* Track Bar Background */}
-                <div className="relative w-full h-2 group-hover:h-2.5 bg-slate-200/90 dark:bg-surface-3 rounded-full overflow-hidden transition-all duration-150 border border-slate-300 dark:border-border-subtle shadow-inner">
+                <div className="relative w-full h-2 group-hover:h-2.5 bg-slate-300 dark:bg-surface-3 rounded-full overflow-hidden transition-all duration-150 border border-slate-400/60 dark:border-border-subtle shadow-inner">
                     {/* Buffered Ranges */}
                     {bufferedElements}
                     {/* Played Progress Bar */}

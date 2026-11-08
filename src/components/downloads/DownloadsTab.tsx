@@ -1,5 +1,8 @@
 import {
     ArrowDownToLine,
+    ArrowDown,
+    Clock,
+    CheckCircle2,
     Gauge,
     Pause,
     Play,
@@ -128,10 +131,24 @@ export function DownloadsTab({
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-mono font-semibold px-2.5 py-1.5 rounded-lg bg-surface-2 text-primary border border-border-subtle shadow-2xs">
-                        ({activeCount} active • {queuedCount} queued • {completedCount} finished)
-                    </span>
+                <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-surface-2/80 border border-slate-300 dark:border-border-subtle shadow-2xs">
+                    <div className="flex items-center gap-1.5 text-xs text-secondary font-medium" title={`${activeCount} active downloads`}>
+                        <ArrowDown size={13} className={activeCount > 0 ? "text-emerald-500 animate-pulse" : "text-tertiary"} />
+                        <span className="font-semibold text-primary font-mono">{activeCount}</span>
+                        <span className="hidden sm:inline text-tertiary text-[11px]">active</span>
+                    </div>
+                    <div className="w-px h-3.5 bg-border-subtle" />
+                    <div className="flex items-center gap-1.5 text-xs text-secondary font-medium" title={`${queuedCount} queued downloads`}>
+                        <Clock size={13} className={queuedCount > 0 ? "text-amber-500" : "text-tertiary"} />
+                        <span className="font-semibold text-primary font-mono">{queuedCount}</span>
+                        <span className="hidden sm:inline text-tertiary text-[11px]">queued</span>
+                    </div>
+                    <div className="w-px h-3.5 bg-border-subtle" />
+                    <div className="flex items-center gap-1.5 text-xs text-secondary font-medium" title={`${completedCount} finished downloads`}>
+                        <CheckCircle2 size={13} className="text-accent" />
+                        <span className="font-semibold text-primary font-mono">{completedCount}</span>
+                        <span className="hidden sm:inline text-tertiary text-[11px]">finished</span>
+                    </div>
                 </div>
             </div>
 

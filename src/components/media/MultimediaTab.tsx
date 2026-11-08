@@ -42,7 +42,7 @@ import type { DownloadRecord, NowPlaying } from "../../types";
 import type { TranslationKey } from "../../lib/i18n";
 import { formatFileSize } from "../../lib/format";
 import { formatDisplayBadge } from "../../lib/formatClassify";
-import { routeAudioDevice } from "../../lib/audioContext";
+import { routeAudioDevice, attachEqualizerToMedia, ensureAudioContext } from "../../lib/audioContext";
 import { WaveformVisualizer } from "../common/WaveformVisualizer";
 import { PlayerScrubber } from "./PlayerScrubber";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
@@ -920,6 +920,10 @@ export function MultimediaTab({
             el.muted = isMuted || effective === 0;
             routeAudioDevice(selectedAudioDevice || "default", el);
 
+            const ctx = ensureAudioContext();
+            if (ctx && ctx.state === "suspended") ctx.resume().catch(() => { });
+            attachEqualizerToMedia(el);
+
             if (initialSeek > 0) {
                 el.currentTime = initialSeek;
             }
@@ -946,6 +950,10 @@ export function MultimediaTab({
             el.volume = effective;
             el.muted = isMuted || effective === 0;
             routeAudioDevice(selectedAudioDevice || "default", el);
+
+            const ctx = ensureAudioContext();
+            if (ctx && ctx.state === "suspended") ctx.resume().catch(() => { });
+            attachEqualizerToMedia(el);
 
             if (initialSeek > 0) {
                 el.currentTime = initialSeek;
@@ -990,6 +998,9 @@ export function MultimediaTab({
         el.volume = effective;
         el.muted = isMuted || effective === 0;
         routeAudioDevice(selectedAudioDevice || "default", el);
+        const ctx = ensureAudioContext();
+        if (ctx && ctx.state === "suspended") ctx.resume().catch(() => { });
+        attachEqualizerToMedia(el);
         el.play()
             .then(() => {
                 suppressEndedRef.current = false;
@@ -1018,6 +1029,9 @@ export function MultimediaTab({
                 thumbnail: getItemThumbnail(activePlayingItem) || undefined,
             });
         } else {
+            const ctx = ensureAudioContext();
+            if (ctx && ctx.state === "suspended") ctx.resume().catch(() => { });
+            attachEqualizerToMedia(element);
             element.play().catch(() => { });
             onNowPlayingChange?.({
                 type: isVid ? "video" : "audio",
@@ -1058,7 +1072,7 @@ export function MultimediaTab({
         setShowSlowSeekHint(false);
     }, []);
 
-    // Start seeking timers
+    // Start seeking timers (600ms grace period prevents intrusive spinner flashing during fast forward / rewind)
     const onStartSeekingOrWaiting = useCallback(() => {
         seekingStateRef.current = true;
         if (!bufferTimerRef.current) {
@@ -1066,14 +1080,14 @@ export function MultimediaTab({
                 if (seekingStateRef.current) {
                     setShowBufferingSpinner(true);
                 }
-            }, 150);
+            }, 600);
         }
         if (isHighResVideo(activePlayingItem) && !slowSeekTimerRef.current) {
             slowSeekTimerRef.current = setTimeout(() => {
                 if (seekingStateRef.current) {
                     setShowSlowSeekHint(true);
                 }
-            }, 1500);
+            }, 3000);
         }
     }, [activePlayingItem, isHighResVideo]);
 
@@ -1083,7 +1097,15 @@ export function MultimediaTab({
         const element = isVid ? videoRef.current : audioRef.current;
         if (element) {
             onStartSeekingOrWaiting();
-            element.currentTime = newTime;
+            if (typeof (element as any).fastSeek === "function") {
+                try {
+                    (element as any).fastSeek(newTime);
+                } catch {
+                    element.currentTime = newTime;
+                }
+            } else {
+                element.currentTime = newTime;
+            }
         }
     };
 
@@ -1355,6 +1377,10 @@ export function MultimediaTab({
     // Handle single click vs double click on video
     const handleVideoClick = (e: React.MouseEvent) => {
         e.stopPropagation();
+        if (isFullscreen && showNetflixDrawer) {
+            setShowNetflixDrawer(false);
+            return;
+        }
         if (clickTimerRef.current) {
             clearTimeout(clickTimerRef.current);
             clickTimerRef.current = null;
@@ -1380,6 +1406,7 @@ export function MultimediaTab({
             <audio
                 ref={audioRef}
                 preload="auto"
+                crossOrigin="anonymous"
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
                 onSeeking={onStartSeekingOrWaiting}
@@ -1403,6 +1430,13 @@ export function MultimediaTab({
                         <div
                             ref={mediaContainerRef}
                             onWheel={handleWheelVolume}
+                            onClick={(e) => {
+                                if (isFullscreen && showNetflixDrawer) {
+                                    if (!(e.target as HTMLElement).closest("[data-queue-drawer]")) {
+                                        setShowNetflixDrawer(false);
+                                    }
+                                }
+                            }}
                             onDoubleClick={(e) => {
                                 if (!isFullscreen) return;
                                 if ((e.target as HTMLElement).closest("[data-queue-drawer], button, input, select")) return;
@@ -1424,6 +1458,7 @@ export function MultimediaTab({
                                 ref={videoRef}
                                 preload="auto"
                                 playsInline
+                                crossOrigin="anonymous"
                                 poster={getItemThumbnail(activePlayingItem, "hqdefault") || undefined}
                                 onPlay={() => setIsPlaying(true)}
                                 onPause={() => setIsPlaying(false)}
@@ -1710,35 +1745,45 @@ export function MultimediaTab({
                                 </div>
                             )}
 
-                            {/* Right-Side Upcoming Queue Drawer in Fullscreen */}
+                            {/* Right-Side Upcoming Queue Drawer in Fullscreen with Dismiss Backdrop */}
                             {isFullscreen && showNetflixDrawer && (
-                                <div data-queue-drawer="true" className="absolute top-0 right-0 bottom-0 w-72 sm:w-80 bg-black/90 backdrop-blur-md z-50 p-4 border-l border-white/10 flex flex-col animate-in slide-in-from-right duration-fast">
-                                    <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-3 shrink-0">
-                                        <div className="flex items-center gap-2">
-                                            <ListMusic size={16} className="text-accent" />
-                                            <span className="text-white font-bold text-caption">Upcoming Queue</span>
-                                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/15 text-white/80 font-semibold">
-                                                {upcomingQueue.length}
-                                            </span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowNetflixDrawer(false)}
-                                            className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white/15 text-white/70 hover:text-white transition-colors cursor-pointer"
-                                            title="Close Queue"
-                                        >
-                                            <X size={15} />
-                                        </button>
-                                    </div>
-                                    <MemoizedFullscreenQueue
-                                        queue={upcomingQueue}
-                                        activeItemId={activePlayingItem?.id}
-                                        isVideoFormat={isVideoFormat}
-                                        getItemThumbnail={getItemThumbnail}
-                                        formatDisplayBadge={formatDisplayBadge}
-                                        onPlayItem={playMediaItem}
+                                <>
+                                    <div
+                                        className="fixed inset-0 z-45 bg-black/25 cursor-pointer select-none"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            setShowNetflixDrawer(false);
+                                        }}
+                                        aria-label="Close queue"
                                     />
-                                </div>
+                                    <div data-queue-drawer="true" className="absolute top-0 right-0 bottom-0 w-72 sm:w-80 bg-black/90 backdrop-blur-md z-50 p-4 border-l border-white/10 flex flex-col animate-in slide-in-from-right duration-fast">
+                                        <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-3 shrink-0">
+                                            <div className="flex items-center gap-2">
+                                                <ListMusic size={16} className="text-accent" />
+                                                <span className="text-white font-bold text-caption">Upcoming Queue</span>
+                                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/15 text-white/80 font-semibold">
+                                                    {upcomingQueue.length}
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowNetflixDrawer(false)}
+                                                className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white/15 text-white/70 hover:text-white transition-colors cursor-pointer"
+                                                title="Close Queue"
+                                            >
+                                                <X size={15} />
+                                            </button>
+                                        </div>
+                                        <MemoizedFullscreenQueue
+                                            queue={upcomingQueue}
+                                            activeItemId={activePlayingItem?.id}
+                                            isVideoFormat={isVideoFormat}
+                                            getItemThumbnail={getItemThumbnail}
+                                            formatDisplayBadge={formatDisplayBadge}
+                                            onPlayItem={playMediaItem}
+                                        />
+                                    </div>
+                                </>
                             )}
 
                             {/* Fullscreen Bottom Transport Controls Bar (Auto-Shows on Hover, Auto-Hides when Idle) */}

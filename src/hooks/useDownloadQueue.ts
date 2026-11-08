@@ -28,7 +28,7 @@ export function useDownloadQueue({
   );
 
   const attentionCount = useMemo(
-    () => history.filter((h) => h.status === "error" || h.status === "interrupted").length,
+    () => history.filter((h) => h.status === "error" || h.status === "interrupted" || h.status === "missing").length,
     [history]
   );
 
