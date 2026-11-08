@@ -554,6 +554,45 @@ fn handle_bridge_connection(
         return;
     }
 
+    // ─── Route: /remove-download ───
+    if method == "POST" && (path == "/remove-download" || path == "/hide-download" || path == "/delete-download") {
+        #[derive(serde::Deserialize)]
+        struct RemovePayload {
+            id: String,
+        }
+        if let Ok(payload) = serde_json::from_str::<RemovePayload>(body_str) {
+            let id = payload.id.trim();
+            if !id.is_empty() {
+                if let Some(state) = app.try_state::<crate::AppState>() {
+                    if let Ok(conn) = state.db_conn.lock() {
+                        let _ = crate::db::hide_download(&conn, id);
+                        let _ = app.emit("history-updated", ());
+                        let body = serde_json::json!({"success": true}).to_string();
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}\r\n\r\n{}",
+                            body.len(),
+                            cors_headers,
+                            body
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                        return;
+                    }
+                }
+            }
+        }
+        let body = serde_json::json!({"error": "invalid_request"}).to_string();
+        let resp = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}\r\n\r\n{}",
+            body.len(),
+            cors_headers,
+            body
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+        return;
+    }
+
     // ─── Route: /download ───
     if method == "POST" && path.starts_with("/download") {
         if let Ok(payload) = serde_json::from_str::<DownloadPayload>(body_str) {
