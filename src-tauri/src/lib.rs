@@ -52,10 +52,13 @@ pub(crate) fn run_command_with_timeout(
 
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let done_clone = done.clone();
+    let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let timed_out_clone = timed_out.clone();
 
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(timeout_secs));
         if !done_clone.load(std::sync::atomic::Ordering::SeqCst) {
+            timed_out_clone.store(true, std::sync::atomic::Ordering::SeqCst);
             eprintln!(
                 "[Devizee] {} timed out after {}s — killing PID {}",
                 label_owned, timeout_secs, pid
@@ -92,6 +95,10 @@ pub(crate) fn run_command_with_timeout(
         .wait_with_output()
         .map_err(|e| format!("{} process error: {}", label, e))?;
     done.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    if timed_out.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(format!("{} timed out after {}s", label, timeout_secs));
+    }
 
     Ok(output)
 }
@@ -305,6 +312,18 @@ async fn open_file(path: String, app: tauri::AppHandle) -> Result<(), String> {
     app.opener()
         .open_path(path, None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn open_in_browser(url: String, app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let trimmed = url.trim();
+    if !crate::bridge::is_safe_web_url(trimmed) {
+        return Err("Invalid or unsupported URL. Only public HTTP/HTTPS URLs can be opened.".to_string());
+    }
+    app.opener()
+        .open_url(trimmed, None::<&str>)
+        .map_err(|e| format!("Failed to open URL in browser: {}", e))
 }
 
 #[tauri::command]
@@ -1341,6 +1360,7 @@ pub fn run() {
             download::cancel_download,
             resolve_folder_path,
             open_file,
+            open_in_browser,
             get_history,
             hide_history_item,
             delete_history_file,
@@ -1365,6 +1385,8 @@ pub fn run() {
             auth::get_all_sessions,
             auth::clear_session,
             auth::resolve_site_from_url,
+            auth::import_cookies_text,
+            auth::import_cookies_from_browser,
             download::get_task_log,
             bridge::get_bridge_token,
             bridge::get_paired_extension,

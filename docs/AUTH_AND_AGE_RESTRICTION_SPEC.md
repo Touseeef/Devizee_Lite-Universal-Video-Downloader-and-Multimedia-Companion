@@ -469,9 +469,13 @@ The implementation is structured strictly in sequential phases. No phase begins 
 
 ### Phase 2: In-App Sign-In Flow & Verification Probe
 - Update `open_in_app_login` to navigate strictly to preconfigured site sign-in URLs (never video URLs).
+- Enable persistent WebView2 sessions (remove incognito) so user account sessions stay logged in across restarts.
+- Implement background login session detector that automatically captures cookies and cleanly auto-closes the login window upon detecting valid platform session tokens.
+- Implement cross-domain cookie merging in `write_netscape_cookies` to retain both `.google.com` and `.youtube.com` tokens.
 - Add the secondary account recommendation warning dialog.
-- Implement capture of all domain cookies.
-- Implement probe verification on the user's pending URL.
+- Implement capture and merging of all domain cookies.
+- Implement probe verification on the user's pending URL with Node.js runtime and extractor argument compatibility.
+- Implement `open_in_browser` backend command and `opener:allow-open-url` permission to guarantee reliable external browser launches.
 - Implement keep-window-open logic when the probe fails (underage, unverified, or incomplete login).
 
 ### Phase 3: Engine Timeout & Process Watchdog

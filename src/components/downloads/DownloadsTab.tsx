@@ -1,8 +1,4 @@
 import {
-    ArrowDownToLine,
-    ArrowDown,
-    Clock,
-    CheckCircle2,
     Gauge,
     Pause,
     Play,
@@ -114,43 +110,6 @@ export function DownloadsTab({
     // F-36: Dismissible interrupted-downloads recovery banner.
     return (
         <div className="max-w-5xl xl:max-w-6xl mx-auto space-y-6">
-
-            {/* Header Banner */}
-            <div className="bg-surface-1 rounded-xl p-5 border border-border-subtle shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-accent-subtle text-accent flex items-center justify-center shrink-0 shadow-xs">
-                        <ArrowDownToLine size={20} strokeWidth={2.2} />
-                    </div>
-                    <div>
-                        <h2 className="font-bold text-body-lg text-primary leading-tight">
-                            Downloads Manager
-                        </h2>
-                        <p className="text-caption text-secondary mt-0.5">
-                            Real-time download tasks, queues, and task history
-                        </p>
-                    </div>
-                </div>
-
-                <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-surface-2/80 border border-slate-300 dark:border-border-subtle shadow-2xs">
-                    <div className="flex items-center gap-1.5 text-xs text-secondary font-medium" title={`${activeCount} active downloads`}>
-                        <ArrowDown size={13} className={activeCount > 0 ? "text-emerald-500 animate-pulse" : "text-tertiary"} />
-                        <span className="font-semibold text-primary font-mono">{activeCount}</span>
-                        <span className="hidden sm:inline text-tertiary text-[11px]">active</span>
-                    </div>
-                    <div className="w-px h-3.5 bg-border-subtle" />
-                    <div className="flex items-center gap-1.5 text-xs text-secondary font-medium" title={`${queuedCount} queued downloads`}>
-                        <Clock size={13} className={queuedCount > 0 ? "text-amber-500" : "text-tertiary"} />
-                        <span className="font-semibold text-primary font-mono">{queuedCount}</span>
-                        <span className="hidden sm:inline text-tertiary text-[11px]">queued</span>
-                    </div>
-                    <div className="w-px h-3.5 bg-border-subtle" />
-                    <div className="flex items-center gap-1.5 text-xs text-secondary font-medium" title={`${completedCount} finished downloads`}>
-                        <CheckCircle2 size={13} className="text-accent" />
-                        <span className="font-semibold text-primary font-mono">{completedCount}</span>
-                        <span className="hidden sm:inline text-tertiary text-[11px]">finished</span>
-                    </div>
-                </div>
-            </div>
 
             {/* StatCards — 4 state tiles (click to filter) */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">

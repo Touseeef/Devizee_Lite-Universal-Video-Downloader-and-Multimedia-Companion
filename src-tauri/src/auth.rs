@@ -329,7 +329,8 @@ pub fn sync_vault_cookie_file_back(site: &str, temp_cookie_path: &Path) {
 // ---------------------------------------------------------------------------
 
 /// Serializes WebView cookies to standard Netscape HTTP cookie format and persists into vault.
-/// Rule: All cookies for the site's domains are captured without artificial domain cross-merges.
+/// Merges new cookies with any existing vault cookies (keyed by domain, path, and name) so cross-domain
+/// authentication tokens (e.g. .google.com and .youtube.com) are preserved together.
 pub fn write_netscape_cookies(
     site: &str,
     cookies: &[tauri::webview::Cookie<'_>],
@@ -338,14 +339,27 @@ pub fn write_netscape_cookies(
         return Ok(0);
     }
 
-    let mut lines = vec![
-        "# Netscape HTTP Cookie File".to_string(),
-        "# http://curl.haxx.se/rfc/cookie_spec.html".to_string(),
-        "# This is an encrypted session jar managed by Devizee Lite. Do not edit.".to_string(),
-        "".to_string(),
-    ];
+    let mut cookie_map: std::collections::BTreeMap<(String, String, String), String> =
+        std::collections::BTreeMap::new();
 
-    let mut written_count = 0;
+    // Read and retain existing cookie entries from the vault
+    if let Ok(Some(existing_content)) = read_vault_cookies(site) {
+        for line in existing_content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || (trimmed.starts_with('#') && !trimmed.starts_with("#HttpOnly_"))
+            {
+                continue;
+            }
+            let parts: Vec<&str> = trimmed.split('\t').collect();
+            if parts.len() >= 7 {
+                let d = parts[0].to_string();
+                let p = parts[2].to_string();
+                let n = parts[5].to_string();
+                cookie_map.insert((d, p, n), trimmed.to_string());
+            }
+        }
+    }
+
     for c in cookies {
         let domain_raw = c.domain().unwrap_or("").trim();
         if domain_raw.is_empty() {
@@ -389,21 +403,31 @@ pub fn write_netscape_cookies(
             continue;
         }
 
-        lines.push(format!(
+        let line = format!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}",
             domain_entry, flag, path, secure, expiry, name, value
-        ));
-        written_count += 1;
+        );
+        cookie_map.insert((domain_entry, path.to_string(), name.to_string()), line);
     }
 
-    if written_count == 0 {
+    if cookie_map.is_empty() {
         return Ok(0);
+    }
+
+    let mut lines = vec![
+        "# Netscape HTTP Cookie File".to_string(),
+        "# http://curl.haxx.se/rfc/cookie_spec.html".to_string(),
+        "# This is an encrypted session jar managed by Devizee Lite. Do not edit.".to_string(),
+        "".to_string(),
+    ];
+    for line in cookie_map.values() {
+        lines.push(line.clone());
     }
 
     let content = lines.join("\n") + "\n";
     write_vault_cookies(site, &content)?;
 
-    Ok(written_count)
+    Ok(cookie_map.len())
 }
 
 // ---------------------------------------------------------------------------
@@ -698,13 +722,13 @@ pub async fn verify_session_probe(
     let target_url = match probe_url {
         Some(ref u) if !u.trim().is_empty() => u.trim().to_string(),
         _ => {
-            // Default probe target
-            if site.eq_ignore_ascii_case("youtube") {
-                "https://www.youtube.com/feed/library".to_string()
+            // Default probe target: use accessible sample media to verify extractor functions
+            if site.eq_ignore_ascii_case("youtube") || site.eq_ignore_ascii_case("google") {
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string()
             } else if site.eq_ignore_ascii_case("instagram") {
-                "https://www.instagram.com/accounts/edit/".to_string()
+                "https://www.instagram.com/p/B_u-9_vH27p/".to_string()
             } else if site.eq_ignore_ascii_case("tiktok") {
-                "https://www.tiktok.com/setting".to_string()
+                "https://www.tiktok.com/@tiktok".to_string()
             } else {
                 return ProbeResult {
                     success: true,
@@ -743,7 +767,13 @@ pub async fn verify_session_probe(
         "--no-warnings",
         "--force-ipv4",
         "--socket-timeout",
-        "10",
+        "15",
+        "--compat-options",
+        "no-youtube-unavailable-videos",
+        "--extractor-args",
+        "youtube:player_client=default,web;skip=translated_subs,comments",
+        "--js-runtimes",
+        "node",
         "--cookies",
         &cookie_file_path.to_string_lossy(),
         "--",
@@ -753,7 +783,7 @@ pub async fn verify_session_probe(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-    let output_res = crate::run_command_with_timeout(cmd, 15, "auth verification probe");
+    let output_res = crate::run_command_with_timeout(cmd, 20, "auth verification probe");
     let _ = std::fs::remove_file(&cookie_file_path);
     if let Some(parent) = cookie_file_path.parent() {
         let _ = std::fs::remove_dir(parent);
@@ -870,10 +900,121 @@ pub async fn open_in_app_login(
     )
     .title(format!("Devizee Sign In — {}", display_title))
     .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+    .initialization_script(r#"
+        (function() {
+            try {
+                // Remove WebView2 host object that triggers Google's disallowed_useragent
+                if (window.chrome) {
+                    try { delete window.chrome.webview; } catch (e) {}
+                }
+                // Mask webdriver flag
+                try {
+                    Object.defineProperty(navigator, 'webdriver', {
+                        get: () => undefined,
+                        configurable: true
+                    });
+                } catch (e) {}
+            } catch (e) {}
+        })();
+    "#)
     .inner_size(960.0, 720.0)
     .center()
     .build()
     .map_err(|e| format!("Failed to open login window: {}", e))?;
+
+    // Automatic login completion detection: monitors for destination session cookies and auto-closes window
+    let win_monitor = win.clone();
+    let site_monitor = clean_site.clone();
+    let app_monitor = app.clone();
+    let window_label_monitor = window_label.clone();
+    tokio::spawn(async move {
+        let mut check_count = 0;
+        loop {
+            tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+            check_count += 1;
+            if check_count > 300 {
+                break;
+            }
+
+            if app_monitor.get_webview_window(&window_label_monitor).is_none() {
+                break;
+            }
+
+            if let Ok(current_url) = win_monitor.url() {
+                let url_str = current_url.to_string().to_lowercase();
+
+                let is_target_site = if site_monitor == "youtube" || site_monitor == "google" {
+                    url_str.contains("youtube.com")
+                        && !url_str.contains("servicelogin")
+                        && !url_str.contains("signin")
+                } else if site_monitor == "instagram" {
+                    url_str.contains("instagram.com")
+                        && !url_str.contains("/login")
+                        && !url_str.contains("/accounts/login")
+                } else if site_monitor == "tiktok" {
+                    url_str.contains("tiktok.com") && !url_str.contains("/login")
+                } else if site_monitor == "twitter" || site_monitor == "x" {
+                    (url_str.contains("twitter.com") || url_str.contains("x.com"))
+                        && !url_str.contains("/login")
+                        && !url_str.contains("/flow/login")
+                } else {
+                    !url_str.contains("login")
+                        && !url_str.contains("signin")
+                        && !url_str.contains("auth")
+                };
+
+                if is_target_site {
+                    if let Ok(cookies) = win_monitor.cookies() {
+                        let has_auth_token = cookies.iter().any(|c| {
+                            let name = c.name().to_lowercase();
+                            if site_monitor == "youtube" || site_monitor == "google" {
+                                name == "login_info"
+                                    || name == "__secure-1psid"
+                                    || name == "__secure-3psid"
+                                    || name == "sapisid"
+                                    || name == "sid"
+                            } else if site_monitor == "instagram" {
+                                name == "sessionid" || name == "ds_user_id"
+                            } else if site_monitor == "tiktok" {
+                                name == "sessionid" || name == "sessionid_ss"
+                            } else if site_monitor == "twitter" || site_monitor == "x" {
+                                name == "auth_token" || name == "ct0"
+                            } else {
+                                name.contains("session")
+                                    || name.contains("auth")
+                                    || name.contains("token")
+                                    || name.contains("user")
+                            }
+                        });
+
+                        if has_auth_token {
+                            eprintln!(
+                                "[Devizee Auth] Detected authenticated session for {} on URL: {}",
+                                site_monitor, url_str
+                            );
+                            let _ = write_netscape_cookies(&site_monitor, &cookies);
+                            if site_monitor == "youtube" {
+                                let _ = write_netscape_cookies("google", &cookies);
+                            } else if site_monitor == "google" {
+                                let _ = write_netscape_cookies("youtube", &cookies);
+                            } else if site_monitor == "twitter" {
+                                let _ = write_netscape_cookies("x", &cookies);
+                            } else if site_monitor == "x" {
+                                let _ = write_netscape_cookies("twitter", &cookies);
+                            }
+
+                            let status = check_session_status(&site_monitor);
+                            let _ = app_monitor.emit("auth-session-updated", status);
+
+                            tokio::time::sleep(tokio::time::Duration::from_millis(1200)).await;
+                            let _ = win_monitor.close();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
 
     // On window close, automatically save cookies to encrypted vault while window handle is still alive
     let win_for_event = win.clone();
@@ -885,6 +1026,15 @@ pub async fn open_in_app_login(
             if let Ok(cookies) = win_for_event.cookies() {
                 if !cookies.is_empty() {
                     let _ = write_netscape_cookies(&site_for_event, &cookies);
+                    if site_for_event == "twitter" {
+                        let _ = write_netscape_cookies("x", &cookies);
+                    } else if site_for_event == "x" {
+                        let _ = write_netscape_cookies("twitter", &cookies);
+                    } else if site_for_event == "youtube" {
+                        let _ = write_netscape_cookies("google", &cookies);
+                    } else if site_for_event == "google" {
+                        let _ = write_netscape_cookies("youtube", &cookies);
+                    }
                     let status = check_session_status(&site_for_event);
                     let _ = app_for_event.emit("auth-session-updated", status);
                 }
@@ -918,31 +1068,30 @@ pub async fn save_session_cookies(
 
         // Write cookies into vault for live verification probe
         let _ = write_netscape_cookies(&clean_site, &cookies)?;
+        if clean_site == "twitter" {
+            let _ = write_netscape_cookies("x", &cookies);
+        } else if clean_site == "x" {
+            let _ = write_netscape_cookies("twitter", &cookies);
+        } else if clean_site == "youtube" {
+            let _ = write_netscape_cookies("google", &cookies);
+        } else if clean_site == "google" {
+            let _ = write_netscape_cookies("youtube", &cookies);
+        }
 
         // Run live probe verification against the pending URL or default target
         let probe = verify_session_probe(&clean_site, probe_url, &app).await;
         if probe.success {
             // Close window ONLY when probe succeeds
             let _ = win.close();
-            let status = check_session_status(&clean_site);
-            let _ = app.emit("auth-session-updated", status);
-        } else {
-            // If probe failed (e.g. underage or unverified or page needs reload),
-            // remove the bad vault file so corrupted cookies do not poison future requests
-            let _ = std::fs::remove_file(get_vault_file_path(&clean_site));
-            let status = check_session_status(&clean_site);
-            let _ = app.emit("auth-session-updated", status);
         }
+        let status = check_session_status(&clean_site);
+        let _ = app.emit("auth-session-updated", status);
 
         return Ok(probe);
     }
 
     // Window was not found (user may have already closed it), run probe against vault
     let probe = verify_session_probe(&clean_site, probe_url, &app).await;
-    if !probe.success {
-        // Vault file is bad/expired, remove it
-        let _ = std::fs::remove_file(get_vault_file_path(&clean_site));
-    }
     let status = check_session_status(&clean_site);
     let _ = app.emit("auth-session-updated", status);
     Ok(probe)
@@ -1027,9 +1176,262 @@ pub fn clear_session(site: String, app: tauri::AppHandle) -> Result<(), String> 
         let _ = win.close();
     }
 
+    // Synchronize paired platform keys
+    let paired_site = match clean_site.as_str() {
+        "twitter" => Some("x"),
+        "x" => Some("twitter"),
+        "youtube" => Some("google"),
+        "google" => Some("youtube"),
+        _ => None,
+    };
+
+    if let Some(paired) = paired_site {
+        let p_vault = get_vault_file_path(paired);
+        if p_vault.exists() {
+            let _ = std::fs::remove_file(&p_vault);
+        }
+        let p_status = check_session_status(paired);
+        let _ = app.emit("auth-session-updated", p_status);
+    }
+
     let status = check_session_status(&clean_site);
     let _ = app.emit("auth-session-updated", status);
     Ok(())
+}
+
+fn detect_sites_from_domain(domain: &str, detected: &mut std::collections::HashSet<String>) {
+    let lower = domain.to_lowercase();
+    if lower.contains("youtube.com") || lower.contains("google.com") {
+        detected.insert("youtube".to_string());
+    }
+    if lower.contains("instagram.com") {
+        detected.insert("instagram".to_string());
+    }
+    if lower.contains("tiktok.com") {
+        detected.insert("tiktok".to_string());
+    }
+    if lower.contains("twitter.com") || lower.contains("x.com") {
+        detected.insert("twitter".to_string());
+        detected.insert("x".to_string());
+    }
+    if lower.contains("reddit.com") {
+        detected.insert("reddit".to_string());
+    }
+    if lower.contains("coursera.org") {
+        detected.insert("coursera".to_string());
+    }
+    if lower.contains("vimeo.com") {
+        detected.insert("vimeo".to_string());
+    }
+    if lower.contains("udemy.com") {
+        detected.insert("udemy".to_string());
+    }
+    if lower.contains("patreon.com") {
+        detected.insert("patreon".to_string());
+    }
+    if lower.contains("soundcloud.com") {
+        detected.insert("soundcloud".to_string());
+    }
+    if lower.contains("twitch.tv") {
+        detected.insert("twitch".to_string());
+    }
+    if lower.contains("facebook.com") {
+        detected.insert("facebook".to_string());
+    }
+    if lower.contains("dailymotion.com") {
+        detected.insert("dailymotion".to_string());
+    }
+    if lower.contains("bilibili.com") {
+        detected.insert("bilibili".to_string());
+    }
+    if lower.contains("linkedin.com") {
+        detected.insert("linkedin".to_string());
+    }
+    if lower.contains("pinterest.com") {
+        detected.insert("pinterest".to_string());
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportCookiesResult {
+    pub success: bool,
+    pub sites: Vec<String>,
+    pub cookie_count: usize,
+    pub message: String,
+}
+
+#[tauri::command]
+pub fn import_cookies_text(
+    site: Option<String>,
+    content: String,
+    app: tauri::AppHandle,
+) -> Result<ImportCookiesResult, String> {
+    let raw = content.trim();
+    if raw.is_empty() {
+        return Err("The cookie file is empty.".to_string());
+    }
+
+    let mut valid_lines = Vec::new();
+    let mut detected_sites = std::collections::HashSet::new();
+
+    for line in raw.lines() {
+        let trimmed_line = line.trim();
+        if trimmed_line.is_empty() {
+            continue;
+        }
+        if trimmed_line.starts_with('#') {
+            if trimmed_line.starts_with("#HttpOnly_") {
+                let parts: Vec<&str> = trimmed_line.split('\t').collect();
+                if parts.len() >= 7 {
+                    valid_lines.push(trimmed_line.to_string());
+                    let domain = parts[0].trim_start_matches("#HttpOnly_");
+                    detect_sites_from_domain(domain, &mut detected_sites);
+                }
+            }
+            continue;
+        }
+        let parts: Vec<&str> = trimmed_line.split('\t').collect();
+        if parts.len() >= 7 {
+            valid_lines.push(trimmed_line.to_string());
+            let domain = parts[0];
+            detect_sites_from_domain(domain, &mut detected_sites);
+        }
+    }
+
+    if valid_lines.is_empty() {
+        return Err("No valid Netscape format cookies found. Ensure the file has tab-separated cookie entries (domain, path, name, value).".to_string());
+    }
+
+    let mut target_sites: Vec<String> = if let Some(s) = site {
+        let clean = sanitize_site_key(&s);
+        if clean.is_empty() || clean == "default" || clean == "auto" {
+            detected_sites.into_iter().collect()
+        } else {
+            vec![clean]
+        }
+    } else if !detected_sites.is_empty() {
+        detected_sites.into_iter().collect()
+    } else {
+        vec!["custom".to_string()]
+    };
+
+    if target_sites.is_empty() {
+        target_sites.push("custom".to_string());
+    }
+
+    target_sites.sort();
+
+    let full_content = format!(
+        "# Netscape HTTP Cookie File\n# http://curl.haxx.se/rfc/cookie_spec.html\n# This is an encrypted session jar managed by Devizee Lite. Do not edit.\n\n{}\n",
+        valid_lines.join("\n")
+    );
+
+    let count = valid_lines.len();
+    for ts in &target_sites {
+        let _ = write_vault_cookies(ts, &full_content)?;
+        if ts == "twitter" {
+            let _ = write_vault_cookies("x", &full_content);
+        } else if ts == "x" {
+            let _ = write_vault_cookies("twitter", &full_content);
+        } else if ts == "youtube" {
+            let _ = write_vault_cookies("google", &full_content);
+        } else if ts == "google" {
+            let _ = write_vault_cookies("youtube", &full_content);
+        }
+        let status = check_session_status(ts);
+        let _ = app.emit("auth-session-updated", status);
+    }
+
+    let summary = target_sites.join(", ");
+    Ok(ImportCookiesResult {
+        success: true,
+        sites: target_sites,
+        cookie_count: count,
+        message: format!("Successfully imported {} cookies for {}!", count, summary),
+    })
+}
+
+#[tauri::command]
+pub async fn import_cookies_from_browser(
+    browser: String,
+    app: tauri::AppHandle,
+) -> Result<ImportCookiesResult, String> {
+    let clean_browser = browser.trim().to_lowercase();
+    if clean_browser.is_empty() {
+        return Err("Browser name cannot be empty".to_string());
+    }
+
+    let yt_dlp_path = crate::engine::get_yt_dlp_path(&app)
+        .map_err(|e| format!("Engine unavailable: {}", e))?;
+
+    let temp_dir = get_temp_cookies_dir();
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let temp_cookie_file = temp_dir.join(format!("browser_import_{}_{}.txt", clean_browser, timestamp));
+
+    let mut cmd = std::process::Command::new(&yt_dlp_path);
+    cmd.args([
+        "--cookies-from-browser",
+        &clean_browser,
+        "--cookies",
+        &temp_cookie_file.to_string_lossy(),
+        "--dump-single-json",
+        "--skip-download",
+        "--no-playlist",
+        "--no-warnings",
+        "--socket-timeout",
+        "10",
+        "--",
+        "https://www.youtube.com",
+    ]);
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+
+    let output_res = crate::run_command_with_timeout(cmd, 15, "browser cookie import");
+
+    let file_exists = temp_cookie_file.exists();
+    let cookie_content = if file_exists {
+        std::fs::read_to_string(&temp_cookie_file).ok()
+    } else {
+        None
+    };
+
+    let _ = std::fs::remove_file(&temp_cookie_file);
+
+    if let Some(content) = cookie_content {
+        if !content.trim().is_empty() {
+            return import_cookies_text(None, content, app);
+        }
+    }
+
+    match output_res {
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).to_lowercase();
+            if stderr.contains("failed to decrypt with dpapi") || stderr.contains("could not copy") || stderr.contains("app-bound") || stderr.contains("permission denied") {
+                Err(format!(
+                    "{} cookies are locked or protected by Windows App-Bound encryption. Please choose 'Import from cookies.txt file' (exported with a browser extension) or use In-App 'Sign In'.",
+                    clean_browser
+                ))
+            } else if stderr.contains("could not find") || stderr.contains("database") {
+                Err(format!(
+                    "No cookie database found for {}. Please make sure you are signed into websites in {} first.",
+                    clean_browser, clean_browser
+                ))
+            } else {
+                Err(format!(
+                    "Could not extract cookies directly from {}. Please choose 'Import from cookies.txt file' or use In-App 'Sign In'.",
+                    clean_browser
+                ))
+            }
+        }
+        Err(e) => Err(format!(
+            "Browser extraction error: {}. Please use 'Import from cookies.txt file' instead.",
+            e
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -1067,6 +1469,20 @@ mod tests {
 
         let (x_url, _) = get_default_login_url("x").unwrap();
         assert!(x_url.contains("x.com/i/flow/login"));
+    }
+
+    #[test]
+    fn test_detect_sites_from_domain() {
+        let mut detected = std::collections::HashSet::new();
+        detect_sites_from_domain(".youtube.com", &mut detected);
+        assert!(detected.contains("youtube"));
+
+        detect_sites_from_domain("instagram.com", &mut detected);
+        assert!(detected.contains("instagram"));
+
+        detect_sites_from_domain(".x.com", &mut detected);
+        assert!(detected.contains("twitter"));
+        assert!(detected.contains("x"));
     }
 }
 

@@ -403,19 +403,27 @@ export function VideoCard({
     // Keep selectedFormat as null until probing finishes or user clicks an option
     useEffect(() => {
         // If probing has completed and user hasn't selected a format yet, select the best/highest available
-        if (!selectedFormat && videoInfo.video_formats && videoInfo.video_formats.length > 0) {
-            const matched = matchFormat("1080p", videoInfo.video_formats)
-                || matchFormat("Best", videoInfo.video_formats)
-                || getHighestAvailableVideoFormat(videoInfo.video_formats);
-            if (matched) {
+        if (!selectedFormat) {
+            if (videoInfo.video_formats && videoInfo.video_formats.length > 0) {
+                const matched = matchFormat("1080p", videoInfo.video_formats)
+                    || matchFormat("Best", videoInfo.video_formats)
+                    || getHighestAvailableVideoFormat(videoInfo.video_formats);
+                if (matched) {
+                    setSelectedFormat({
+                        ...matched,
+                        ext: "mp4",
+                        label: matched.label,
+                    });
+                }
+            } else if (!isAnalyzing && videoInfo.audio_formats && videoInfo.audio_formats.length > 0) {
+                const firstAudio = videoInfo.audio_formats[0] || STANDARD_AUDIO_FORMATS[0];
                 setSelectedFormat({
-                    ...matched,
-                    ext: "mp4",
-                    label: matched.label,
+                    ...firstAudio,
+                    ext: firstAudio.ext || "mp3",
                 });
             }
         }
-    }, [videoInfo.video_formats, videoInfo.id]);
+    }, [videoInfo.video_formats, videoInfo.audio_formats, videoInfo.id, isAnalyzing]);
 
     // Deliverable 2 & 3: Background Metadata Sync & Smart Fallback
     useEffect(() => {
@@ -515,23 +523,38 @@ export function VideoCard({
             let label = selectedFormat?.label || (isAud ? "Audio (MP3)" : "Best Video");
 
             // Smart fallback if downloading before or during probing resolution
-            if (!isAud && videoInfo.video_formats && videoInfo.video_formats.length > 0) {
-                if (fmtId.startsWith("preset_") || fmtId === "best") {
-                    const reqKey = userRequestedTierRef.current || (selectedFormat?.resolution ? selectedFormat.resolution : "1080p");
-                    const matched = matchFormat(reqKey, videoInfo.video_formats);
-                    if (matched) {
-                        fmtId = matched.format_id;
-                        label = matched.label;
-                    } else {
-                        const highest = getHighestAvailableVideoFormat(videoInfo.video_formats);
-                        if (highest) {
-                            fmtId = highest.format_id;
-                            label = highest.label;
-                            setToastMessage(
-                                `Selected ${selectedFormat?.label || "tier"} unavailable • Automatically downloading highest available: ${highest.label}`
-                            );
+            if (!isAud) {
+                if (videoInfo.video_formats && videoInfo.video_formats.length > 0) {
+                    if (fmtId.startsWith("preset_") || fmtId === "best") {
+                        const reqKey = userRequestedTierRef.current || (selectedFormat?.resolution ? selectedFormat.resolution : "1080p");
+                        const matched = matchFormat(reqKey, videoInfo.video_formats);
+                        if (matched) {
+                            fmtId = matched.format_id;
+                            label = matched.label;
+                        } else {
+                            const highest = getHighestAvailableVideoFormat(videoInfo.video_formats);
+                            if (highest) {
+                                fmtId = highest.format_id;
+                                label = highest.label;
+                                setToastMessage(
+                                    `Selected ${selectedFormat?.label || "tier"} unavailable • Automatically downloading highest available: ${highest.label}`
+                                );
+                            }
                         }
                     }
+                } else if (fmtId.startsWith("preset_")) {
+                    const tier = fmtId.replace("preset_", "");
+                    const heightMap: Record<string, number> = {
+                        "8K": 4320,
+                        "4K": 2160,
+                        "1440p": 1440,
+                        "1080p": 1080,
+                        "720p": 720,
+                        "480p": 480,
+                        "360p": 360,
+                    };
+                    const h = heightMap[tier] || 1080;
+                    fmtId = `bestvideo[height<=${h}]+bestaudio/bestvideo+bestaudio/best[height<=${h}]/best`;
                 }
             }
 
@@ -875,18 +898,30 @@ export function VideoCard({
                                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-surface-2 text-accent border border-border-subtle shadow-2xs">
                                     MP4 <span className="opacity-70 font-normal text-[9px] hidden sm:inline">(Universal)</span>
                                 </span>
-                                {(isAnalyzing || !videoInfo.video_formats || videoInfo.video_formats.length === 0) && (
+                                {isAnalyzing ? (
                                     <span className="flex items-center gap-1 text-[10px] text-tertiary font-medium animate-pulse">
                                         <Loader2 size={10} className="animate-spin text-accent" />
                                         <span>Syncing metadata...</span>
                                     </span>
-                                )}
+                                ) : (!videoInfo.video_formats || videoInfo.video_formats.length === 0) ? (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-surface-2 text-tertiary border border-border-subtle">
+                                        Audio Track
+                                    </span>
+                                ) : null}
                             </div>
                             {!isAudioSelected && selectedFormat && (
                                 <div className="flex flex-col sm:items-end">
                                     <span className="text-[11px] text-accent font-semibold">
                                         Active: {selectedFormat.label} [MP4]
                                     </span>
+                                    {((videoInfo.title || "").toLowerCase().includes("official audio") ||
+                                      (videoInfo.title || "").toLowerCase().includes("(audio)") ||
+                                      (videoInfo.title || "").toLowerCase().includes("[audio]")) && (
+                                        <span className="text-[10px] text-tertiary font-normal flex items-center gap-1">
+                                            <Info size={10} className="text-accent shrink-0" />
+                                            <span>Audio release • Video downloads static artwork with audio</span>
+                                        </span>
+                                    )}
                                     {(selectedFormat.resolution === "2160p" || selectedFormat.label?.toLowerCase().includes("4k") || selectedFormat.label?.includes("2160")) && (
                                         <span className="text-[10px] text-amber-400/90 font-normal">
                                             Note: 4K uses VP9/AV1 codec; some video editors may require transcoding before import.

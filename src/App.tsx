@@ -5,7 +5,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AlertCircle, Check, KeyRound, ExternalLink, ShieldAlert, X, Sparkles, Globe, Sliders, Loader2, LogIn, ArrowUp } from "lucide-react";
+import { AlertCircle, Check, KeyRound, ExternalLink, ShieldAlert, X, Sparkles, Globe, Sliders, Loader2, LogIn, ArrowUp, Upload } from "lucide-react";
 
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -2034,7 +2034,7 @@ export default function App() {
       if (errStr.includes("TIMEOUT_UNKNOWN")) {
         setVideoInfo({
           id: videoId || `media_${Date.now()}`,
-          title: "Format detection timed out",
+          title: initialTitle !== "Resolving video information..." ? initialTitle : (videoId ? "YouTube Media" : "Online Media"),
           url: clean,
           thumbnail: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
           duration: null,
@@ -2042,24 +2042,78 @@ export default function App() {
           uploader: "Platform Server",
           video_formats: [
             {
-              format_id: "bestvideo+bestaudio/best",
-              label: "Standard Quality (Direct Download)",
+              format_id: "bestvideo[height<=1080]+bestaudio/best",
+              label: "1080p (Full HD)",
               ext: "mp4",
               is_audio_only: false,
-              resolution: "Auto",
+              resolution: "1080p",
               filesize_approx: null,
               is_highest_available: true,
+            },
+            {
+              format_id: "bestvideo[height<=720]+bestaudio/best",
+              label: "720p (HD)",
+              ext: "mp4",
+              is_audio_only: false,
+              resolution: "720p",
+              filesize_approx: null,
+              is_highest_available: false,
+            },
+            {
+              format_id: "bestvideo[height<=480]+bestaudio/best",
+              label: "480p",
+              ext: "mp4",
+              is_audio_only: false,
+              resolution: "480p",
+              filesize_approx: null,
+              is_highest_available: false,
+            },
+            {
+              format_id: "bestvideo[height<=360]+bestaudio/best",
+              label: "360p",
+              ext: "mp4",
+              is_audio_only: false,
+              resolution: "360p",
+              filesize_approx: null,
+              is_highest_available: false,
             },
           ],
           audio_formats: [
             {
               format_id: "bestaudio/best",
-              label: "MP3 Audio (Standard)",
+              label: "MP3 (320 kbps)",
               ext: "mp3",
               is_audio_only: true,
               resolution: null,
               filesize_approx: null,
               is_highest_available: true,
+            },
+            {
+              format_id: "bestaudio/best",
+              label: "M4A (256 kbps AAC)",
+              ext: "m4a",
+              is_audio_only: true,
+              resolution: null,
+              filesize_approx: null,
+              is_highest_available: false,
+            },
+            {
+              format_id: "bestaudio/best",
+              label: "FLAC (Lossless)",
+              ext: "flac",
+              is_audio_only: true,
+              resolution: null,
+              filesize_approx: null,
+              is_highest_available: false,
+            },
+            {
+              format_id: "bestaudio/best",
+              label: "WAV (Uncompressed)",
+              ext: "wav",
+              is_audio_only: true,
+              resolution: null,
+              filesize_approx: null,
+              is_highest_available: false,
             },
           ],
           formats: [],
@@ -2144,6 +2198,19 @@ export default function App() {
   const [isVerifyingAuth, setIsVerifyingAuth] = useState(false);
   const [authProbeFeedback, setAuthFeedback] = useState<string | null>(null);
 
+  const handleOpenInBrowser = async () => {
+    if (!url || !url.trim()) return;
+    try {
+      await invoke("open_in_browser", { url: url.trim() });
+    } catch {
+      try {
+        await openUrl(url.trim());
+      } catch (err) {
+        console.error("Open in browser failed:", err);
+      }
+    }
+  };
+
   const handleInAppSignIn = async () => {
     if (!url.trim()) return;
     setIsInAppSigningIn(true);
@@ -2185,19 +2252,39 @@ export default function App() {
     }
   };
 
+  const handleImportCookieFileInBanner = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const detected = await invoke<string | null>("resolve_site_from_url", { url: url.trim() });
+      const siteKey = detected || "youtube";
+      const res = await invoke<{ success: boolean; sites: string[]; cookie_count: number; message: string }>(
+        "import_cookies_text",
+        {
+          site: siteKey,
+          content: text,
+        }
+      );
+      if (res.success) {
+        setFetchError("");
+        setAuthFeedback(null);
+        analyzeUrl(url.trim());
+      }
+    } catch (err: any) {
+      console.error("Failed to import cookies:", err);
+      setAuthFeedback(`Failed to import cookies: ${err}`);
+    }
+  };
+
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     listen<any>("auth-session-updated", (event) => {
       if (event.payload?.is_authenticated && !event.payload?.is_expired) {
-        if (
-          fetchError.startsWith("AUTH_REQUIRED:") ||
-          fetchError.startsWith("AUTH_EXPIRED:") ||
-          fetchError.startsWith("Age verification required:")
-        ) {
-          setFetchError("");
-          if (url.trim()) {
-            analyzeUrl(url.trim());
-          }
+        setAuthFeedback(null);
+        setFetchError("");
+        if (url.trim()) {
+          analyzeUrl(url.trim());
         }
       }
     }).then((fn) => {
@@ -2207,7 +2294,7 @@ export default function App() {
     return () => {
       if (unlisten) unlisten();
     };
-  }, [fetchError, url]);
+  }, [url]);
 
   const handleAnalyze = async (e?: React.FormEvent, directUrl?: string) => {
     if (e && e.preventDefault) e.preventDefault();
@@ -3244,6 +3331,16 @@ export default function App() {
                     <KeyRound size={13} />
                     Accounts &amp; Sessions
                   </button>
+                  <label className="px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-elevated border border-border-subtle text-primary text-caption font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs">
+                    <Upload size={13} className="text-accent" />
+                    <span>Import cookies.txt</span>
+                    <input
+                      type="file"
+                      accept=".txt"
+                      className="hidden"
+                      onChange={handleImportCookieFileInBanner}
+                    />
+                  </label>
                   {installedBrowsers.length > 0 ? (
                     installedBrowsers.map((b) => {
                       const name = b === "chrome" ? "Chrome"
@@ -3266,10 +3363,8 @@ export default function App() {
                   ) : null}
 
                   <button
-                    onClick={() => {
-                      if (url) openUrl(url).catch(() => {});
-                    }}
-                    className="px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-elevated border border-border-subtle text-secondary hover:text-primary text-caption font-medium transition-colors flex items-center gap-1.5 ml-auto"
+                    onClick={handleOpenInBrowser}
+                    className="px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-elevated border border-border-subtle text-secondary hover:text-primary text-caption font-medium transition-colors flex items-center gap-1.5 ml-auto cursor-pointer"
                   >
                     <ExternalLink size={13} />
                     Open in Browser

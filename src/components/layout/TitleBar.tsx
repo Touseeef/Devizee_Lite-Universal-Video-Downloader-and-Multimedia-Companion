@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { Copy, Minus, Square, X } from "lucide-react";
-import devizeeLogo from "../../assets/devizee-logo.png";
+import logo from "../../assets/devizee-logo.png";
 
 export function TitleBar({
     minimizeToTray = true,
@@ -12,14 +12,7 @@ export function TitleBar({
     onCloseClick?: () => void;
 }) {
     const [isMaximized, setIsMaximized] = useState(false);
-    const [appVersion, setAppVersion] = useState("0.7.2");
     const appWindow = getCurrentWindow();
-
-    useEffect(() => {
-        import("@tauri-apps/api/app").then(m => m.getVersion()).then(v => {
-            if (v) setAppVersion(v);
-        }).catch(() => {});
-    }, []);
 
     useEffect(() => {
         let mounted = true;
@@ -100,27 +93,30 @@ export function TitleBar({
             data-tauri-drag-region
             onMouseDown={handleStartDrag}
             onDoubleClick={handleToggleMaximize}
-            className="h-9 w-full bg-surface-1/90 backdrop-blur-md border-b border-border-subtle flex items-center justify-between select-none shrink-0 z-50 text-secondary"
+            className="h-[52px] w-full bg-surface-1/90 backdrop-blur-md flex items-center justify-between select-none shrink-0 z-50 text-secondary border-b border-border-subtle"
         >
-            {/* Left: App Brand & Icon */}
+            {/* Left: Branding (Logo + Devizee Lite + Universal Downloader & Multimedia Companion) */}
             <div
                 data-tauri-drag-region
-                className="flex items-center gap-2 pl-3 pointer-events-none"
+                className="flex items-center gap-3 px-4 h-full pointer-events-none select-none shrink-0"
             >
                 <img
-                    src={devizeeLogo}
+                    src={logo}
                     alt="Devizee"
-                    className="w-4 h-4 object-contain"
+                    className="w-8 h-8 object-contain shrink-0"
+                    draggable={false}
                 />
-                <span className="text-[12px] font-semibold tracking-wide text-primary">
-                    Devizee Lite
-                </span>
-                <span className="text-[10px] font-mono text-tertiary px-1.5 py-0.2 rounded bg-surface-2 border border-border-subtle/40">
-                    {appVersion ? `v${appVersion}` : "v0.7.2"}
-                </span>
+                <div className="flex flex-col justify-center min-w-0">
+                    <span className="font-bold text-[14px] leading-tight tracking-tight text-primary truncate">
+                        Devizee Lite
+                    </span>
+                    <span className="text-[10px] font-medium text-tertiary leading-tight mt-0.5 whitespace-nowrap">
+                        Universal Downloader &amp; Multimedia Companion
+                    </span>
+                </div>
             </div>
 
-            {/* Center: Draggable Spacer */}
+            {/* Draggable Title Bar Area */}
             <div
                 data-tauri-drag-region
                 onMouseDown={handleStartDrag}

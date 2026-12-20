@@ -178,7 +178,7 @@ pub async fn fetch_video_info(
         "--compat-options",
         "no-youtube-unavailable-videos",
         "--extractor-args",
-        "youtube:player_client=web,default;skip=translated_subs,comments",
+        "youtube:player_client=default,web,mweb,web_embedded,ios;skip=translated_subs,comments",
         "--js-runtimes",
         "node",
     ]);
@@ -203,11 +203,11 @@ pub async fn fetch_video_info(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-    // Strict 15s metadata timeout: fast response and prevents UI hanging
-    let mut output = run_command_with_timeout(cmd, 15, "yt-dlp metadata fetch")
+    // Resilient 25s metadata timeout: prevents hanging while accommodating slower clients
+    let mut output = run_command_with_timeout(cmd, 25, "yt-dlp metadata fetch")
         .map_err(|e| {
             if e.to_lowercase().contains("timed out") {
-                "TIMEOUT_UNKNOWN: Platform response timed out after 15s. Format options could not be verified.".to_string()
+                "TIMEOUT_UNKNOWN: Platform response timed out after 25s. Format options could not be verified.".to_string()
             } else {
                 e
             }
@@ -239,7 +239,7 @@ pub async fn fetch_video_info(
                 "--compat-options",
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
-                "youtube:player_client=web,default;skip=translated_subs,comments",
+                "youtube:player_client=default,web,mweb,web_embedded,ios;skip=translated_subs,comments",
                 "--js-runtimes",
                 "node",
             ]);
@@ -521,7 +521,20 @@ pub async fn fetch_video_info(
     }
 
     // Fallback if raw formats did not report individual stream heights
-    if detected_resolutions.is_empty() {
+    let is_strictly_audio_only = json_val
+        .get("formats")
+        .and_then(|f| f.as_array())
+        .map(|arr| {
+            !arr.is_empty()
+                && arr.iter().all(|f| {
+                    f.get("vcodec").and_then(|v| v.as_str()) == Some("none")
+                        && f.get("height").and_then(|h| h.as_u64()).unwrap_or(0) == 0
+                })
+        })
+        .unwrap_or(false)
+        || json_val.get("vcodec").and_then(|v| v.as_str()) == Some("none");
+
+    if detected_resolutions.is_empty() && !is_strictly_audio_only {
         if let Some(top_h) = json_val.get("height").and_then(|h| h.as_u64()) {
             let max_tier = if top_h >= 3800 {
                 4320

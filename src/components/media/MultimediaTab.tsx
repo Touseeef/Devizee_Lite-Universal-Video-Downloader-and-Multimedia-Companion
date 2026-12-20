@@ -1608,8 +1608,8 @@ export function MultimediaTab({
                                 <div className={`absolute bottom-3 right-3 flex items-center gap-1.5 z-30 transition-opacity duration-300 ${
                                     isIdle && isPlaying ? "opacity-0 pointer-events-none" : "opacity-0 group-hover:opacity-100"
                                 }`}>
-                                    {/* Subtitles Overlay Button & Menu */}
-                                    {activeItemIsVideo && !videoError && (
+                                    {/* Subtitles Overlay Button & Menu (shown in Theater/Expanded mode) */}
+                                    {isFullWidthVideo && activeItemIsVideo && !videoError && (
                                         <div className="relative">
                                             <button
                                                 type="button"

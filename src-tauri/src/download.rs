@@ -1452,7 +1452,7 @@ pub async fn start_download(
                 "--compat-options",
                 "no-youtube-unavailable-videos",
                 "--extractor-args",
-                "youtube:player_client=web,default;skip=translated_subs,comments",
+                "youtube:player_client=default,web,mweb,web_embedded,ios;skip=translated_subs,comments",
                 "--js-runtimes",
                 "node",
                 // W3-8: Network resilience for DASH/HLS multi-fragment downloads.
@@ -1545,50 +1545,85 @@ pub async fn start_download(
                     .as_deref()
                     .map(|s| !s.trim().is_empty())
                     .unwrap_or(false);
-                let sanitized_fmt = if is_trimmed {
-                    // Trimmed Download Quality Preservation:
-                    // Extract requested height from format_id or format_label to preserve 1080p/1440p/4K without low-res fallback
-                    let target_height: Option<u64> = if let Some(idx) = format_id.find("height<=") {
-                        let after = &format_id[idx + "height<=".len()..];
+                let extract_preset_height = |id: &str, label: Option<&str>| -> Option<u64> {
+                    let id_lower = id.to_lowercase();
+                    let label_lower = label.unwrap_or("").to_lowercase();
+                    if let Some(idx) = id.find("height<=") {
+                        let after = &id[idx + "height<=".len()..];
                         let num_str: String =
                             after.chars().take_while(|c| c.is_ascii_digit()).collect();
-                        num_str.parse::<u64>().ok()
-                    } else {
-                        let label_lower = format_label.as_deref().unwrap_or("").to_lowercase();
-                        let id_lower = format_id.to_lowercase();
-                        if label_lower.contains("4320")
+                        if let Ok(h) = num_str.parse::<u64>() {
+                            return Some(h);
+                        }
+                    }
+                    if id_lower.contains("preset_")
+                        || id_lower.contains('p')
+                        || id_lower.contains('k')
+                        || label_lower.contains('p')
+                        || label_lower.contains('k')
+                    {
+                        if id_lower.contains("4320")
+                            || id_lower.contains("8k")
+                            || label_lower.contains("4320")
                             || label_lower.contains("8k")
-                            || id_lower.contains("4320")
                         {
                             Some(4320)
-                        } else if label_lower.contains("2160")
+                        } else if id_lower.contains("2160")
+                            || id_lower.contains("4k")
+                            || label_lower.contains("2160")
                             || label_lower.contains("4k")
-                            || id_lower.contains("2160")
                         {
                             Some(2160)
-                        } else if label_lower.contains("1440")
+                        } else if id_lower.contains("1440")
+                            || id_lower.contains("2k")
+                            || label_lower.contains("1440")
                             || label_lower.contains("2k")
-                            || id_lower.contains("1440")
                         {
                             Some(1440)
-                        } else if label_lower.contains("1080") || id_lower.contains("1080") {
+                        } else if id_lower.contains("1080") || label_lower.contains("1080") {
                             Some(1080)
-                        } else if label_lower.contains("720") || id_lower.contains("720") {
+                        } else if id_lower.contains("720") || label_lower.contains("720") {
                             Some(720)
-                        } else if label_lower.contains("480") || id_lower.contains("480") {
+                        } else if id_lower.contains("480") || label_lower.contains("480") {
                             Some(480)
-                        } else if label_lower.contains("360") || id_lower.contains("360") {
+                        } else if id_lower.contains("360") || label_lower.contains("360") {
                             Some(360)
+                        } else if id_lower.contains("240") || label_lower.contains("240") {
+                            Some(240)
+                        } else if id_lower.contains("144") || label_lower.contains("144") {
+                            Some(144)
                         } else {
                             None
                         }
-                    };
+                    } else {
+                        None
+                    }
+                };
 
-                    if let Some(h) = target_height {
+                let sanitized_fmt = if format_id.starts_with("preset_") {
+                    if let Some(h) = extract_preset_height(&format_id, format_label.as_deref()) {
+                        if ext == "webm" {
+                            format!(
+                                "bv*[height<={h}][ext=webm]+ba*[ext=webm]/bv*[height<={h}]+ba*/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best",
+                                h = h
+                            )
+                        } else {
+                            format!(
+                                "bestvideo[height<={h}]+bestaudio/bestvideo[height<={h}]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[height<={h}]/best",
+                                h = h
+                            )
+                        }
+                    } else if ext == "webm" {
+                        "bv*[ext=webm]+ba*[ext=webm]/bestvideo+bestaudio/best".to_string()
+                    } else {
+                        "bestvideo+bestaudio/best".to_string()
+                    }
+                } else if is_trimmed {
+                    if let Some(h) = extract_preset_height(&format_id, format_label.as_deref()) {
                         format!(
-                        "bestvideo[height<={}]+bestaudio/bestvideo[height<={}]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[height<={}]/best",
-                        h, h, h
-                    )
+                            "bestvideo[height<={h}]+bestaudio/bestvideo[height<={h}]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[height<={h}]/best",
+                            h = h
+                        )
                     } else {
                         "bestvideo+bestaudio/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best".to_string()
                     }
@@ -1608,14 +1643,18 @@ pub async fn start_download(
                 {
                     if ext == "webm" {
                         format!(
-                            "{}+ba*[ext=webm]/ba*[acodec^=opus]/bestaudio/best",
-                            format_id
+                            "{}+ba*[ext=webm]/ba*[acodec^=opus]/{}+bestaudio/{}/best",
+                            format_id, format_id, format_id
                         )
                     } else {
-                        format!("{}+bestaudio/best", format_id)
+                        format!("{}+bestaudio/{}/best", format_id, format_id)
                     }
                 } else {
-                    format_id.clone()
+                    if !format_id.contains("/best") {
+                        format!("{}/best", format_id)
+                    } else {
+                        format_id.clone()
+                    }
                 };
 
                 cmd.args(["-f", &sanitized_fmt]);

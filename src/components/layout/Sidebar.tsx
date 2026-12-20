@@ -19,9 +19,7 @@ import {
 } from "lucide-react";
 import { SidebarNavItem } from "./SidebarNavItem";
 import { ThemeDropdown } from "../common/ThemeDropdown";
-import { AudioOutputDropdown } from "../common/AudioOutputDropdown";
 import { EqualizerDropdown } from "../common/EqualizerDropdown";
-import logo from "../../assets/devizee-logo.png";
 import type { DownloadRecord, NowPlaying, TabType, PlaySource } from "../../types";
 import type { TranslationKey } from "../../lib/i18n";
 
@@ -41,9 +39,9 @@ export function Sidebar({
     videoElementRef: _videoElementRef,
     theme,
     handleThemeChange,
-    audioDevices = [],
-    selectedAudioDevice = "default",
-    onSelectAudioDevice,
+    audioDevices: _audioDevices = [],
+    selectedAudioDevice: _selectedAudioDevice = "default",
+    onSelectAudioDevice: _onSelectAudioDevice,
     selectedEqPreset = "flat",
     onSelectEqPreset,
     playSource = "none",
@@ -97,91 +95,6 @@ export function Sidebar({
             className={`${collapsed ? "w-[64px]" : "w-60"
                 } bg-surface-1 border-r border-border-subtle flex flex-col shrink-0 transition-[width] duration-200`}
         >
-            {/* Branding — drag region */}
-            <div
-                data-tauri-drag-region
-                className={`border-b border-border-subtle flex items-center ${
-                    collapsed ? "justify-center py-3 flex-col gap-2.5" : "px-4 py-4 gap-2"
-                }`}
-            >
-                <button
-                    type="button"
-                    onClick={() => handleTabClick("dashboard")}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer group hover:opacity-85 transition-opacity"
-                    title="Go to Dashboard"
-                >
-                    <img
-                        src={logo}
-                        alt="Devizee"
-                        className="w-8 h-8 shrink-0 pointer-events-none group-hover:scale-105 transition-transform"
-                        draggable={false}
-                    />
-                    {!collapsed && (
-                        <div className="min-w-0 flex-1">
-                            <div className="font-bold text-body-sm tracking-tight text-primary leading-tight group-hover:text-accent transition-colors">
-                                Devizee Lite
-                            </div>
-                            <div className="text-[10px] text-tertiary leading-tight truncate" title="Universal Video Downloader & Multimedia Companion">
-                                Universal Video Downloader & Multimedia Companion
-                            </div>
-                        </div>
-                    )}
-                </button>
-
-                {/* When expanded: show Bell, Help, and Collapse button in a neat row */}
-                {!collapsed ? (
-                    <div className="flex items-center gap-1 shrink-0">
-                        {onOpenAnnouncements && (
-                            <button
-                                type="button"
-                                onClick={onOpenAnnouncements}
-                                className="relative p-1.5 rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
-                                title={unreadAnnouncementsCount > 0 ? `Announcements & Updates (${unreadAnnouncementsCount} new)` : "Announcements & Updates"}
-                            >
-                                <Bell size={15} />
-                                {unreadAnnouncementsCount > 0 && (
-                                    <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent ring-2 ring-surface-1 animate-pulse" />
-                                )}
-                            </button>
-                        )}
-
-                        {onOpenWelcome && (
-                            <button
-                                type="button"
-                                onClick={onOpenWelcome}
-                                className="p-1.5 rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
-                                title="Quick Start Guide & Compatibility"
-                            >
-                                <HelpCircle size={15} />
-                            </button>
-                        )}
-
-                        {onToggleCollapse && (
-                            <button
-                                type="button"
-                                onClick={onToggleCollapse}
-                                className="p-1.5 rounded-lg text-tertiary hover:text-primary hover:bg-surface-2 transition-colors cursor-pointer"
-                                title="Collapse to Icons Only"
-                            >
-                                <PanelLeftClose size={15} />
-                            </button>
-                        )}
-                    </div>
-                ) : (
-                    /* When collapsed: render the Expand button cleanly centered with no clipping */
-                    onToggleCollapse && (
-                        <button
-                            type="button"
-                            onClick={onToggleCollapse}
-                            className="w-8 h-8 flex items-center justify-center rounded-lg text-tertiary hover:text-primary hover:bg-surface-2 transition-colors cursor-pointer"
-                            title="Expand Sidebar"
-                        >
-                            <PanelLeftOpen size={16} />
-                        </button>
-                    )
-                )}
-            </div>
-
             {/* Navigation (4 Curated Tabs for Devizee Lite) */}
             <nav className={`flex-1 overflow-y-auto ${collapsed ? "p-2 space-y-1" : "p-3 space-y-1"}`}>
                 <SidebarNavItem
@@ -430,24 +343,56 @@ export function Sidebar({
                 );
             })()}
 
-            {/* Audio Output & Equalizer */}
-            <div className={`border-t border-border-subtle ${collapsed ? "p-2 space-y-2" : "px-3 pt-3 pb-2 space-y-2.5"}`}>
-                <div>
-                    {!collapsed && (
-                        <div className="text-[10px] uppercase text-tertiary font-semibold tracking-wider px-1 mb-1.5">
-                            Audio Output
-                        </div>
+            {/* Quick Actions (Announcements, Help, Collapse) & Equalizer */}
+            <div className={`border-t border-border-subtle ${collapsed ? "p-2 space-y-2.5 flex flex-col items-center" : "px-3 pt-3 pb-2 space-y-2.5"}`}>
+                {/* Utilities Row: Announcements, Help, Collapse */}
+                <div className={`flex items-center w-full ${collapsed ? "flex-col gap-1.5" : "justify-between"}`}>
+                    <div className={`flex items-center ${collapsed ? "flex-col gap-1.5" : "gap-1"}`}>
+                        {onOpenAnnouncements && (
+                            <button
+                                type="button"
+                                onClick={onOpenAnnouncements}
+                                className={`relative rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer flex items-center justify-center ${
+                                    collapsed ? "w-8 h-8" : "p-1.5"
+                                }`}
+                                title={unreadAnnouncementsCount > 0 ? `Announcements & Updates (${unreadAnnouncementsCount} new)` : "Announcements & Updates"}
+                            >
+                                <Bell size={15} />
+                                {unreadAnnouncementsCount > 0 && (
+                                    <span className={`absolute ${collapsed ? "top-1.5 right-1.5" : "top-1 right-1"} w-2 h-2 rounded-full bg-accent ring-2 ring-surface-1 animate-pulse`} />
+                                )}
+                            </button>
+                        )}
+                        {onOpenWelcome && (
+                            <button
+                                type="button"
+                                onClick={onOpenWelcome}
+                                className={`rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer flex items-center justify-center ${
+                                    collapsed ? "w-8 h-8" : "p-1.5"
+                                }`}
+                                title="Quick Start Guide & Compatibility"
+                            >
+                                <HelpCircle size={15} />
+                            </button>
+                        )}
+                    </div>
+
+                    {onToggleCollapse && (
+                        <button
+                            type="button"
+                            onClick={onToggleCollapse}
+                            className={`rounded-lg text-tertiary hover:text-primary hover:bg-surface-2 transition-colors cursor-pointer flex items-center justify-center ${
+                                collapsed ? "w-8 h-8" : "p-1.5"
+                            }`}
+                            title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+                        >
+                            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={15} />}
+                        </button>
                     )}
-                    <AudioOutputDropdown
-                        audioDevices={audioDevices}
-                        selectedDevice={selectedAudioDevice}
-                        onSelectDevice={onSelectAudioDevice || (() => { })}
-                        placement={collapsed ? "right" : "up"}
-                        compact={collapsed}
-                    />
                 </div>
 
-                <div>
+                {/* Equalizer */}
+                <div className="w-full">
                     {!collapsed && (
                         <div className="text-[10px] uppercase text-tertiary font-semibold tracking-wider px-1 mb-1.5 flex items-center justify-between">
                             <span>Equalizer</span>
@@ -487,35 +432,8 @@ export function Sidebar({
                 </div>
             </div>
 
-            {/* Bottom section: quick actions in collapsed mode + Theme switcher */}
-            <div className={`border-t border-border-subtle/50 ${collapsed ? "p-2 space-y-2 flex flex-col items-center" : "px-3 pb-3 pt-2"}`}>
-                {collapsed && (
-                    <div className="flex flex-col items-center gap-1 w-full pb-1 border-b border-border-subtle/40">
-                        {onOpenAnnouncements && (
-                            <button
-                                type="button"
-                                onClick={onOpenAnnouncements}
-                                className="relative w-8 h-8 flex items-center justify-center rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
-                                title={unreadAnnouncementsCount > 0 ? `Announcements & Updates (${unreadAnnouncementsCount} new)` : "Announcements & Updates"}
-                            >
-                                <Bell size={15} />
-                                {unreadAnnouncementsCount > 0 && (
-                                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-accent ring-2 ring-surface-1 animate-pulse" />
-                                )}
-                            </button>
-                        )}
-                        {onOpenWelcome && (
-                            <button
-                                type="button"
-                                onClick={onOpenWelcome}
-                                className="w-8 h-8 flex items-center justify-center rounded-lg text-tertiary hover:text-accent hover:bg-surface-2 transition-colors cursor-pointer"
-                                title="Quick Start Guide & Compatibility"
-                            >
-                                <HelpCircle size={15} />
-                            </button>
-                        )}
-                    </div>
-                )}
+            {/* Bottom section: Theme switcher */}
+            <div className={`border-t border-border-subtle/50 ${collapsed ? "p-2" : "px-3 pb-3 pt-2"}`}>
                 {!collapsed && (
                     <div className="text-[10px] uppercase text-tertiary font-semibold tracking-wider px-1 mb-1.5">
                         Theme

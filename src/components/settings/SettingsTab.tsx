@@ -1,13 +1,15 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
     AlertCircle,
     Check,
+    ChevronDown,
     Clock,
     Copy,
     Cpu,
     Download,
     ExternalLink,
     FastForward,
+    FolderOpen,
     Globe,
     KeyRound,
     Loader2,
@@ -19,6 +21,7 @@ import {
     Sliders,
     Sparkles,
     Trash2,
+    Upload,
     Volume1,
     Volume2,
     VolumeX,
@@ -425,6 +428,75 @@ export function SettingsTab({
             setAuthFeedback(`Session cleared for ${site}.`);
         } catch (err: any) {
             setAuthFeedback(`Failed to clear session: ${err}`);
+        }
+    };
+
+    const [targetSiteForImport, setTargetSiteForImport] = useState<string | null>(null);
+    const [isImportingCookies, setIsImportingCookies] = useState(false);
+    const [installedBrowsers, setInstalledBrowsers] = useState<string[]>([]);
+    const [importDropdownOpen, setImportDropdownOpen] = useState(false);
+    const cookieFileInputRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        if (activeSection === "accounts") {
+            invoke<string[]>("get_installed_browsers")
+                .then((browsers) => setInstalledBrowsers(browsers || []))
+                .catch((err) => console.error("Failed to load installed browsers:", err));
+        }
+    }, [activeSection]);
+
+    const handleImportFromBrowser = async (browser: string) => {
+        setImportDropdownOpen(false);
+        setIsImportingCookies(true);
+        setAuthFeedback(`Extracting cookies from ${browser}...`);
+        try {
+            const res = await invoke<{ success: boolean; sites: string[]; cookie_count: number; message: string }>(
+                "import_cookies_from_browser",
+                { browser }
+            );
+            await loadSessions();
+            setAuthFeedback(res.message);
+        } catch (err: any) {
+            setAuthFeedback(String(err));
+        } finally {
+            setIsImportingCookies(false);
+        }
+    };
+
+    const handleTriggerImport = (siteKey?: string) => {
+        setTargetSiteForImport(siteKey || null);
+        if (cookieFileInputRef.current) {
+            cookieFileInputRef.current.value = "";
+            cookieFileInputRef.current.click();
+        }
+    };
+
+    const handleCookieFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setIsImportingCookies(true);
+        setAuthFeedback(null);
+        try {
+            const text = await file.text();
+            if (!text.trim()) {
+                setAuthFeedback("Selected file is empty.");
+                return;
+            }
+            const res = await invoke<{ success: boolean; sites: string[]; cookie_count: number; message: string }>(
+                "import_cookies_text",
+                {
+                    site: targetSiteForImport || null,
+                    content: text,
+                }
+            );
+            await loadSessions();
+            setAuthFeedback(`✅ ${res.message}`);
+        } catch (err: any) {
+            console.error("Failed to import cookies:", err);
+            setAuthFeedback(`❌ ${err}`);
+        } finally {
+            setIsImportingCookies(false);
+            setTargetSiteForImport(null);
         }
     };
 
@@ -1376,10 +1448,68 @@ export function SettingsTab({
                                     Automated extractors can trigger temporary platform rate limits or bot-detection challenges. We strongly recommend using a secondary account rather than your primary personal account.
                                 </p>
                             </div>
-                            <p className="text-xs text-tertiary">
-                                Sessions are encrypted with Windows DPAPI at <code className="text-xs bg-surface-3 px-1.5 py-0.5 rounded text-primary">%LOCALAPPDATA%\Devizee\vault\&lt;site&gt;.enc</code>. Ephemeral per-download copies are staged in memory/temp and erased upon task completion.
-                            </p>
+                            <div className="flex items-center gap-2 pt-1 flex-wrap">
+                                <div className="relative inline-block">
+                                    <button
+                                        onClick={() => setImportDropdownOpen(!importDropdownOpen)}
+                                        disabled={isImportingCookies}
+                                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface-3 hover:bg-surface-2 border border-border-subtle text-primary transition flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+                                    >
+                                        {isImportingCookies ? <Loader2 className="animate-spin" size={13} /> : <Upload size={13} className="text-accent" />}
+                                        <span>Import Cookies</span>
+                                        <ChevronDown size={12} className={`transition-transform duration-200 ${importDropdownOpen ? "rotate-180" : ""}`} />
+                                    </button>
+
+                                    {importDropdownOpen && (
+                                        <>
+                                            <div
+                                                className="fixed inset-0 z-40"
+                                                onClick={() => setImportDropdownOpen(false)}
+                                            />
+                                            <div className="absolute left-0 top-full mt-1.5 w-64 bg-surface-1 border border-border-subtle rounded-xl shadow-2xl p-1.5 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
+                                                <div className="px-2.5 py-1 text-[10px] font-bold text-tertiary uppercase tracking-wider">
+                                                    Installed Browsers
+                                                </div>
+                                                {installedBrowsers.length > 0 ? (
+                                                    installedBrowsers.map((b) => (
+                                                        <button
+                                                            key={b}
+                                                            onClick={() => handleImportFromBrowser(b)}
+                                                            className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-surface-2 text-primary flex items-center gap-2 transition cursor-pointer"
+                                                        >
+                                                            <Globe size={13} className="text-accent shrink-0" />
+                                                            <span className="capitalize">{b} Browser</span>
+                                                        </button>
+                                                    ))
+                                                ) : (
+                                                    <div className="px-2.5 py-1 text-xs text-tertiary">No browsers detected</div>
+                                                )}
+                                                <div className="my-1 border-t border-border-subtle" />
+                                                <button
+                                                    onClick={() => {
+                                                        setImportDropdownOpen(false);
+                                                        handleTriggerImport(undefined);
+                                                    }}
+                                                    className="w-full text-left px-2.5 py-1.5 text-xs rounded-lg hover:bg-surface-2 text-primary flex items-center gap-2 transition cursor-pointer"
+                                                >
+                                                    <FolderOpen size={13} className="text-secondary shrink-0" />
+                                                    <span>Import from cookies.txt file...</span>
+                                                </button>
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+                                <span className="text-[11px] text-tertiary">Import session cookies directly from your browser or Netscape .txt file.</span>
+                            </div>
                         </div>
+
+                        <input
+                            type="file"
+                            ref={cookieFileInputRef}
+                            accept=".txt"
+                            onChange={handleCookieFileSelected}
+                            className="hidden"
+                        />
 
                         {/* Active Login Prompt Banner */}
                         {activeLoginSite && (
@@ -1566,6 +1696,13 @@ export function SettingsTab({
                                             ) : isAuth ? (
                                                 <>
                                                     <button
+                                                        onClick={() => handleTriggerImport(platform.key)}
+                                                        className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-secondary hover:text-primary border border-border-subtle transition flex items-center gap-1 cursor-pointer"
+                                                        title="Import an updated cookies.txt for this site"
+                                                    >
+                                                        <Upload size={12} /> Import .txt
+                                                    </button>
+                                                    <button
                                                         onClick={() => handleSignIn(platform.key)}
                                                         className="px-3 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-primary border border-border-subtle transition cursor-pointer"
                                                     >
@@ -1580,13 +1717,22 @@ export function SettingsTab({
                                                     </button>
                                                 </>
                                             ) : (
-                                                <button
-                                                    onClick={() => handleSignIn(platform.key)}
-                                                    disabled={isOpeningLogin}
-                                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition cursor-pointer"
-                                                >
-                                                    <LogIn size={13} /> Sign In
-                                                </button>
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        onClick={() => handleTriggerImport(platform.key)}
+                                                        className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-surface-3 hover:bg-surface-2 text-secondary hover:text-primary border border-border-subtle transition flex items-center gap-1 cursor-pointer"
+                                                        title="Import cookies.txt exported from Chrome, Edge, or Firefox"
+                                                    >
+                                                        <Upload size={12} /> Import .txt
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleSignIn(platform.key)}
+                                                        disabled={isOpeningLogin}
+                                                        className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-accent hover:bg-accent-hover text-white shadow-sm transition cursor-pointer"
+                                                    >
+                                                        <LogIn size={13} /> Sign In
+                                                    </button>
+                                                </div>
                                             )}
                                         </div>
                                     </div>
